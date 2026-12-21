@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Theeflunky Game — a business-building board game prototype."><title>Theeflunky Game | Playtest table</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<header class="topbar">
+ <a class="brand" href="#" aria-label="Theeflunky Game"><span class="brand-icon">e</span><span><small>THE</small><strong>flunky<span>.</span></strong><small>GAME</small></span></a>
+ <div class="header-title"><b>Playtest table</b><span class="version">DIGITAL PROTOTYPE v0.2</span></div>
+ <nav><button class="quiet" id="rulesBtn">Rules</button><button class="quiet" id="libraryBtn">Card library</button><button class="quiet" id="newBtn">New game</button></nav>
+</header>
+<main class="game">
+ <div class="table">
+  <aside class="left-panel panel"><div class="panel-heading"><h2>Players</h2><span id="roundLabel" class="meta"></span></div><div id="gameGoal" class="game-goal"></div><div id="players"></div><div class="section-line"></div><div class="panel-heading"><h2>Card decks</h2><span class="meta">Remaining</span></div><div id="decks"></div><div class="left-foot"><span class="save-dot"></span> <span id="saveStatus">Saved on this device</span></div></aside>
+  <section class="board-panel" aria-label="Game board"><div class="board-top"><span>THE BOARD</span><span id="boardHint">Select a Flunky and roll the dice.</span><button id="zoomBtn" class="board-action" title="View full original game board">Full board</button></div>
+   <div class="mat"><div id="board" class="board"><img src="assets/board.webp" alt="The original Theeflunky Game board" draggable="false"><div id="routes"></div><div id="nodes"></div><div id="pawns"></div></div></div>
+   <div class="board-bottom"><span><i class="legend-mark"></i> Card space</span><span><i class="legend-mark hub"></i> Opportunity hub</span><span><i class="legend-mark reach"></i> Valid move</span></div>
+  </section>
+  <aside class="right-panel panel"><div id="turnPanel"></div><div class="section-line"></div><div class="panel-heading"><h2>Activity</h2><button class="text-btn" id="logBtn">View all</button></div><div id="activity" class="activity" role="log"></div></aside>
+ </div>
+ <section class="portfolio" aria-label="Active player's portfolio"><div class="portfolio-head"><div><span id="portfolioLabel" class="portfolio-label"></span><h2>Company portfolio</h2></div><div id="portfolioProgress"></div><button id="viabilityBtn" class="quiet viability-btn">Viability lab</button><button id="collectionBtn" class="quiet">My cards &amp; companies</button></div><div id="slots"></div></section>
+</main>
+<dialog id="modal"><div id="modalContent"></div></dialog><div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.mjs"></script>
+</body></html>
