@@ -1,12 +1,14 @@
 import {CATEGORIES as CAT, REQUIRED, PLAYERS, NODES, DECKS, CARDS} from './data.mjs';
 import {newGame,current,roll,choosePawn,validPaths,validSteps,moveTo,chooseHub,selectCard,ready,createCompany,nextTurn,note} from './engine.mjs';
 import {evaluateViability, companyViability, bestOwnedPortfolio, getDraftStaff, staffAssessment, goalCount, VIABLE_THRESHOLD} from './viability.mjs';
+import {initializeGameEconomies,getEconomy,COMPANY_STAGES,INVESTMENTS,HIRE_COST,canManageCompany,playerEconomySummary,cycleProjection,companyOperatingProfit,companyCapacity,companyEmployees,companyActiveEmployees,employeeProjection,investmentQuote,expansionQuote,hiringQuote,hireEmployee,changeEmployeeStatus,investInCompany,expandCompany} from './economy.mjs';
 const $=q=>document.querySelector(q);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KEY='theeflunky-prototype-v1';let s;
 try{const saved=JSON.parse(localStorage.getItem(KEY));if(saved?.version===1&&saved.players?.length&&saved.players.every(p=>p.pawns.every(id=>NODES[id])&&p.cards.every(id=>CARDS[id]))&&saved.decks&&saved.players[saved.active])s=saved}catch{}
 if(!s){s=newGame();note(s,'The playtest has begun. Roll the dice to build your first company.')}
-let mode='destination',toastTimer;
+initializeGameEconomies(s);
+let mode='destination',toastTimer,opsTab='overview',opsCompanyId=null;
 const dialog=$('#modal'),modal=$('#modalContent');
 function save(){try{localStorage.setItem(KEY,JSON.stringify(s));$('#saveStatus').textContent='Saved on this device'}catch{$('#saveStatus').textContent='Device save unavailable'}}
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('toast-visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('toast-visible'),2500)}
@@ -16,6 +18,8 @@ function renderPlayers(){
  $('#roundLabel').textContent='ROUND '+(Math.floor((s.turn-1)/s.players.length)+1);
  $('#gameGoal').textContent='Goal: '+s.target+' '+(s.goalMode==='viable'?'viable ':'')+(s.target===1?'company':'companies')+(s.goalMode==='viable'?' (70+)':'');
  $('#players').innerHTML=s.players.map((p,i)=>'<div class="player-row '+(i===s.active?'active':'')+'" style="--pc:'+PLAYERS[p.idx].color+'"><div class="player-avatar">'+esc(p.name.slice(0,1).toUpperCase())+'</div><div class="player-info"><strong>'+esc(p.name)+(s.winner===p.idx?' ★':'')+'</strong><small>'+ (i===s.active?'Active player':cardProgress(p)+'/5 categories')+'</small><div class="mini-progress">'+REQUIRED.map(k=>'<i class="'+(p.cards.some(id=>CARDS[id].cat===k)?'filled':'')+'"></i>').join('')+'</div></div><div class="player-company"><b>'+p.companies.length+'</b><small>'+ (p.companies.length===1?'Company':'Companies')+'</small>'+(s.goalMode==='viable'?'<small class="viable-count">'+goalCount(s,p)+' viable</small>':'')+'</div></div>').join('');
+ const economyTotal=playerEconomySummary(current(s));
+ $('#economySummary').innerHTML='<div><small>Company cash</small><strong>'+formatFC(economyTotal.cash)+'</strong></div><div><small>Unpaid expenses</small><strong>'+formatFC(economyTotal.payables)+'</strong></div>';
  $('#decks').innerHTML=[...REQUIRED,'work'].map(k=>'<button class="deck-row" data-library="'+k+'">'+mark(k)+'<span class="deck-name">'+CAT[k].name+'</span><b class="deck-count">'+s.decks[k].length+'</b></button>').join('');
 }
 const coord=(n)=>'left:'+(n.x/1780*100)+'%;top:'+(n.y/2048*100)+'%;';
@@ -61,6 +65,7 @@ function renderTurn(){
  if(s.phase==='move')action='<div class="mode-toggle"><button data-mode="destination" class="'+(mode==='destination'?'on':'')+'">Choose destination</button><button data-mode="step" class="'+(mode==='step'?'on':'')+'">Step by step</button></div><p class="mode-hint">'+(mode==='destination'?'Highlighted circles are exactly '+s.remaining+' moves away. Hover or focus for the route.':'Move one space at a time through the highlighted circles. No backtracking during a move.')+'</p>';
  if(s.phase==='hub')action='<div class="hub-grid">'+[...REQUIRED,'work'].map(k=>'<button data-hub="'+k+'" '+(!s.decks[k].length?'disabled':'')+'>'+mark(k)+CAT[k].short+'</button>').join('')+'</div>'+(!Object.values(s.decks).some(a=>a.length)?'<button class="secondary" id="skipHub">No cards left — continue</button>':'');
  if(s.phase==='end')action=(s.lastDraw?'<div class="draw-notice">Card collected<b>'+esc(CARDS[s.lastDraw].title)+'</b><button class="text-btn" data-card="'+s.lastDraw+'">Inspect card</button></div>':'')+'<button class="primary" id="endTurn">'+(ready(p)?'End turn without launching':'End turn')+'</button>';
+ if(s.phase==='end'&&p.companies.length)action+='<p class="mode-hint">Ending your turn runs an operating cycle for your companies.</p>';
  $('#turnPanel').innerHTML='<div class="turn-top"><span class="meta">TURN '+s.turn+'</span><span class="meta">'+(s.players.length===1?'SOLO PLAYTEST':s.players.length+' PLAYERS')+'</span></div><div style="--pc:'+pc+'"><div class="active-name">'+esc(p.name)+'’s turn</div><p class="turn-status">'+phaseText[s.phase]+'</p><div class="dice-box">'+die(dice[0])+die(dice[1])+'<div class="roll-total"><b>'+total+'</b><small>TOTAL</small></div></div><div class="flunkies-label"><b>Your Flunkies</b><span>'+(s.phase==='move'?s.remaining+' left':'Select one')+'</span></div><div class="flunkies">'+p.pawns.map((id,j)=>'<button class="flunky-btn '+(s.selected===j?'selected':'')+'" data-pawn="'+j+'" '+(!['roll','move'].includes(s.phase)||s.path.length>1?'disabled':'')+'><span class="flunky-icon">'+(j+1)+'</span>Flunky '+(j+1)+'</button>').join('')+'</div>'+action+'</div>';
  $('#activity').innerHTML=s.log.length?s.log.slice(0,5).map(logHTML).join(''):'<p class="empty-log">Your game activity will appear here.</p>';
 }
@@ -104,7 +109,7 @@ function viabilityReport(result,{compact=false}={}){
 }
 function companyRecord(c,expanded=false){
  const evaluated=companyViability(c),matched=CARDS[c.cards.product].industry===CARDS[c.cards.plan].industry;
- return '<div class="company-record"><div class="company-record-head"><h3>'+esc(c.name)+'</h3><span class="record-score '+evaluated.tone+'">'+evaluated.score+'/100 · '+esc(evaluated.tier)+'</span></div><p>'+esc(idea(c))+'</p>'+summary(c)+'<p class="record-result">'+(matched?'Industry match: product and business plan align.':'Cross-industry idea: explain how the offer supports the plan.')+'</p><p><strong>Staff:</strong> '+(c.staff.length?esc(c.staff.map(id=>CARDS[id].title).join(', ')):'None assigned')+'</p><details class="record-details" '+(expanded?'open':'')+'><summary>Viability breakdown'+(!c.viability?' (retroactive assessment)':'')+'</summary>'+viabilityReport(evaluated,{compact:true})+'</details></div>';
+ return '<div class="company-record"><div class="company-record-head"><h3>'+esc(c.name)+'</h3><span class="record-score '+evaluated.tone+'">'+evaluated.score+'/100 · '+esc(evaluated.tier)+'</span></div><p>'+esc(idea(c))+'</p>'+summary(c)+'<p class="record-result">'+(matched?'Industry match: product and business plan align.':'Cross-industry idea: explain how the offer supports the plan.')+'</p><p><strong>Founding staff:</strong> '+(c.staff.length?esc(c.staff.map(id=>CARDS[id].title).join(', ')):'None assigned')+'</p><details class="record-details" '+(expanded?'open':'')+'><summary>Viability breakdown'+(!c.viability?' (retroactive assessment)':'')+'</summary>'+viabilityReport(evaluated,{compact:true})+'</details><button class="secondary" data-operations-company="'+esc(c.id)+'">Manage company operations</button></div>';
 }
 function draftStaffOptions(p,context){
  const assigned=getDraftStaff(p);
@@ -141,6 +146,46 @@ function viabilityLab(){
  openModal('Business viability lab','<p class="lab-intro">Compare your collected cards and optional staff before founding a company. Changing selections never spends cards.</p><h3>Portfolio comparison</h3><div id="labSelectors">'+labSelectors(p)+'</div><h3>Optional staffing preview</h3><p class="muted-text">Up to two distinct matching roles contribute bonus points. You choose which contracts to assign at launch.</p><div id="labStaff">'+draftStaffOptions(p,'lab')+'</div><div id="labReport"></div><div id="labOptimization"></div><div class="dialog-actions"><button class="secondary" data-close>Back to board</button><button class="primary" id="labLaunch" '+(ready(p)&&s.phase==='end'?'':'disabled')+'>Establish company</button></div>');
  refreshLab();
 }
+function formatFC(n){return (n<0?'−':'')+'FC '+Math.abs(n).toLocaleString('en-US')}
+const opsMoney=(label,n)=>'<div class="ops-metric"><small>'+esc(label)+'</small><strong class="'+(n<0?'ops-loss':'')+'">'+formatFC(n)+'</strong></div>';
+function operationDisabled(allowed){return allowed?'':' disabled'}
+function operationsDashboard(companyId=opsCompanyId,tab=opsTab){
+ const p=current(s),c=p.companies.find(x=>x.id===companyId)||p.companies[0];
+ opsTab=['overview','staff','growth','ledger'].includes(tab)?tab:'overview';
+ if(!c){opsCompanyId=null;openModal('Company operations','<div class="ops-empty"><h3>No companies founded yet</h3><p>Collect one card from each portfolio category and establish a company. Each new company receives FC 500 to begin operating.</p><button class="primary" data-close>Back to board</button></div>');return}
+ opsCompanyId=c.id;
+ const e=getEconomy(c),management=canManageCompany(s,c.id);
+ const selector='<label class="ops-selector"><span>Company</span><select data-operations-select aria-label="Choose company">'+p.companies.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===c.id?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>';
+ if(!e){openModal('Company operations',selector+'<p>This saved operations record is unavailable. It has been preserved without replacement.</p><button class="secondary" data-close>Back to board</button>');return}
+ const a=cycleProjection(c);
+ const tabs='<div class="category-tabs ops-tabs">'+[['overview','Overview'],['staff','Employees'],['growth','Reinvest & grow'],['ledger','Ledger']].map(([key,title])=>'<button data-ops-tab="'+key+'" class="'+(opsTab===key?'active':'')+'">'+title+'</button>').join('')+'</div>';
+ const action=(name,label,enabled,extra='')=>'<button class="secondary ops-action" data-ops-action="'+name+'" data-company="'+esc(c.id)+'" '+extra+operationDisabled(enabled)+'>'+label+'</button>';
+ let content='';
+ if(opsTab==='overview'){
+  content='<h3>Next operating cycle</h3><div class="ops-grid">'+opsMoney('Revenue',a.revenue)+opsMoney('Operating expenses',a.overhead)+opsMoney('Payroll',a.payroll)+opsMoney('Operating profit',a.profit)+opsMoney('Projected closing cash',a.closingCash)+opsMoney('Projected unpaid expenses',a.closingPayables)+'</div><p class="muted-text">Revenue includes business fit, growth, upgrades and active employees. Outstanding expenses carry forward; cash cannot become negative.</p><h3>Company performance</h3><div class="ops-grid">'+opsMoney('Lifetime revenue',e.totals.revenue)+opsMoney('Lifetime operating profit',companyOperatingProfit(e))+opsMoney('Lifetime reinvestment',e.totals.reinvestment)+'</div><div class="ops-statline"><span><b>'+e.cycles+'</b> cycles completed</span><span><b>'+e.profitableCycles+'</b> profitable cycles</span><span><b>'+companyActiveEmployees(e).length+'</b> active employees</span></div>';
+ }else if(opsTab==='staff'){
+  const available=p.cards.filter(id=>CARDS[id]?.cat==='work'),eligible=available.filter(id=>hiringQuote(s,c.id,id).ok);
+  content='<h3>Employees · '+companyEmployees(e).length+' / '+companyCapacity(e)+' slots</h3><p class="muted-text">Active employees add revenue and receive wages each operating cycle. Paused contracts occupy a staff slot but incur no wages. Released contracts cannot be reused.</p><div class="ops-employee-list">'+(e.employees.length?e.employees.map(r=>{const q=employeeProjection(c,r.cardId);return '<div class="ops-employee"><div><strong>'+esc(q.title)+'</strong><small>'+esc(q.fit)+' · '+esc(r.status)+' · '+(r.status==='active'?formatFC(q.revenue)+' revenue / '+formatFC(q.wage)+' wage':'No current wage or revenue')+'</small></div><div class="ops-row-actions">'+(r.status==='released'?'':action(r.status==='active'?'pause':'resume',r.status==='active'?'Pause':'Resume',management,'data-employee="'+esc(r.cardId)+'" ')+action('release-confirm','Release',management,'data-employee="'+esc(r.cardId)+'" '))+'</div></div>'}).join(''):'<p class="muted-text">No contracts assigned.</p>')+'</div><h3>Recruit from collected work contracts</h3><div class="ops-hire"><select id="opsHireCard" aria-label="Work contract to hire" '+(!eligible.length?'disabled':'')+'>'+(eligible.length?eligible.map(id=>{const q=employeeProjection(c,id);return '<option value="'+esc(id)+'">'+esc(q.title)+' · '+formatFC(q.wage)+'/cycle · '+(q.net>=0?'+':'')+formatFC(q.net)+' net</option>'}).join(''):'<option>No eligible work contracts</option>')+'</select>'+action('hire','Hire · '+formatFC(HIRE_COST),management&&eligible.length>0)+'</div>'+(!available.length?'<p class="muted-text">Land on a work contract space or draw from the work deck at a hub.</p>':!eligible.length?'<p class="muted-text">'+esc(hiringQuote(s,c.id,available[0]).message)+'</p>':'<p class="muted-text">Hiring consumes one physical work card from your collection and charges a one-time fee.</p>');
+ }else if(opsTab==='growth'){
+  const g=expansionQuote(c);
+  content='<h3>Growth stage '+e.stage+' / '+COMPANY_STAGES.length+'</h3><div class="ops-stage-list">'+COMPANY_STAGES.map((name,i)=>'<span class="'+(i+1===e.stage?'current-stage':i+1<e.stage?'passed-stage':'')+'">'+(i+1)+'. '+esc(name)+'</span>').join('')+'</div><div class="ops-upgrade"><div><strong>'+(g.nextStage?'Expand to '+esc(g.nextStage):'Maximum growth reached')+'</strong><p>Expansion increases base revenue, fixed overhead and staffing capacity by three slots. Requires profitable cycles and available cash.</p><small>'+esc(g.reason||'Ready to expand.')+'</small></div>'+action('expand',g.nextStage?'Expand · '+formatFC(g.cost):'Max stage',management&&g.allowed)+'</div><h3>Reinvest in the business</h3><div class="ops-upgrades">'+Object.keys(INVESTMENTS).map(kind=>{const q=investmentQuote(c,kind);return '<div class="ops-upgrade"><div><strong>'+esc(q.title)+' · '+q.level+'/'+q.limit+'</strong><p>'+esc(q.description)+'</p><small>'+esc(q.reason||'Available')+'</small></div>'+action('invest',q.level===q.limit?'Max level':'Invest · '+formatFC(q.cost),management&&q.allowed,'data-kind="'+kind+'" ')+'</div>'}).join('')+'</div>';
+ }else{
+  content='<h3>Financial ledger</h3><p class="muted-text">Most recent 120 entries. Lifetime totals remain available after older ledger entries rotate out.</p><div class="ops-ledger">'+[...e.ledger].reverse().map(r=>'<div class="ops-ledger-row"><div><strong>'+esc(r.label)+'</strong><small>Turn '+r.turn+(r.type==='cycle'?' · Revenue '+formatFC(r.revenue)+' · Overhead '+formatFC(r.overhead)+' · Payroll '+formatFC(r.payroll)+' · Paid '+formatFC(r.paid):'')+'</small><small>Closing cash '+formatFC(r.cash)+' · Unpaid '+formatFC(r.payables)+'</small></div><b class="'+(r.delta<0?'ops-loss':r.delta>0?'ops-gain':'')+'">'+(r.delta>0?'+':'')+formatFC(r.delta)+'</b></div>').join('')+'</div>';
+ }
+ openModal('Company operations',selector+'<div class="ops-hero"><div><small>'+esc(COMPANY_STAGES[e.stage-1])+' · Founding viability '+companyViability(c).score+'/100</small><h3>'+esc(c.name)+'</h3></div><div><small>Available cash</small><strong>'+formatFC(e.cash)+'</strong></div></div><div class="ops-statline"><span>Unpaid expenses <b>'+formatFC(e.payables)+'</b></span><span>One cycle on your End turn</span></div>'+(!management?'<div class="goal-warning">Management is read-only until you finish movement and resolve your landing.</div>':'')+tabs+'<div class="ops-content">'+content+'</div><div class="dialog-actions"><button class="secondary" data-close>Back to board</button></div>');
+}
+function handleOperationsAction(d){
+ let result;
+ if(d.opsAction==='release-confirm'){
+  if(!canManageCompany(s,d.company))return;
+  openModal('Release employee?','<p>Release '+esc(CARDS[d.employee]?.title)+' permanently? The card will not return to your collection, and no refund is issued.</p><div class="dialog-actions"><button class="secondary" data-ops-tab="staff">Cancel</button><button class="primary" data-ops-action="release" data-company="'+esc(d.company)+'" data-employee="'+esc(d.employee)+'">Release contract</button></div>');return;
+ }
+ if(d.opsAction==='hire')result=hireEmployee(s,d.company,$('#opsHireCard')?.value);
+ if(d.opsAction==='invest')result=investInCompany(s,d.company,d.kind);
+ if(d.opsAction==='expand')result=expandCompany(s,d.company);
+ if(['pause','resume','release'].includes(d.opsAction))result=changeEmployeeStatus(s,d.company,d.employee,{pause:'paused',resume:'active',release:'released'}[d.opsAction]);
+ if(result){if(result.ok)render();operationsDashboard(d.company,opsTab);toast(result.message)}
+}
 function collection(){
  const p=current(s);
  openModal(p.name+'’s collection','<h3>Founded companies ('+p.companies.length+')</h3>'+(p.companies.length?p.companies.map(c=>companyRecord(c)).join(''):'<p>No companies yet. Assemble your five-part portfolio to establish one.</p>')+'<h3>Unassigned cards ('+p.cards.length+')</h3>'+(p.cards.length?'<div class="card-gallery">'+p.cards.map(id=>'<button class="gallery-card" data-card="'+id+'">'+art(CARDS[id])+'<b>'+esc(CARDS[id].title)+'</b><small>'+CAT[CARDS[id].cat].name+'</small></button>').join('')+'</div>':'<p>Roll and land on a card space to begin collecting.</p>'));
@@ -169,7 +214,7 @@ function launchDialog(){
  };
 }
 function rules(){
- openModal('How to play','<p><strong>Objective:</strong> Establish a starter company by collecting one card in each of the five portfolio categories. The game goal is '+s.target+' '+(s.goalMode==='viable'?'viable':'established')+' compan'+(s.target===1?'y':'ies')+'.</p><ol><li>Select one of your three Flunkies. Roll two six-sided dice and move exactly their combined total.</li><li>Choose an available destination or step along connected board spaces. You may change direction at junctions, but cannot visit a space twice during the same move.</li><li>Only your final landing awards a card. Labeled spaces draw from the matching deck. Grey opportunity hubs let you choose a deck. Start/home spaces grant no card; the central Return to Start space sends your selected Flunky home.</li><li>Collect product/service, business entity, business plan, leadership, and target customer cards. Optional work contracts can be assigned as staff.</li><li>Keep duplicates in your collection. Choose the cards in your portfolio, name your company, then establish it on your turn. Used cards move into the company record. End your turn to pass play to the next player.</li></ol><h3>Prototype rules</h3><p>The original board artwork and paths are retained. Labels on white circles are a provisional deck map, grey hubs are wild opportunities, and there are no collisions or bonus turns for doubles yet. All five-card combinations still qualify for company formation. The first to reach the selected goal is recorded; play can continue.</p><h3>Business viability</h3><p>The deterministic score is out of 100: industry alignment (30), customer fit (25), entity fit (15), leadership fit (20), and optional staffing synergy (10). A 70+ score is viable; 85+ is strong. In Classic mode all founded companies count toward the goal. In Viable companies mode only 70+ companies count. Inspect the score in the Viability Lab, compare owned cards, and assign optional staff at launch. A founded company keeps its score snapshot. This is a fictional playtest assessment, not real-world business advice.</p><h3>Original portfolio dock</h3><img class="sheet-preview" src="assets/portfolio.webp" alt="Original physical five-card company portfolio dock"><div class="dialog-actions"><button class="primary" data-close>Return to game</button></div>');
+ openModal('How to play','<p><strong>Objective:</strong> Establish a starter company by collecting one card in each of the five portfolio categories. The game goal is '+s.target+' '+(s.goalMode==='viable'?'viable':'established')+' compan'+(s.target===1?'y':'ies')+'.</p><ol><li>Select one of your three Flunkies. Roll two six-sided dice and move exactly their combined total.</li><li>Choose an available destination or step along connected board spaces. You may change direction at junctions, but cannot visit a space twice during the same move.</li><li>Only your final landing awards a card. Labeled spaces draw from the matching deck. Grey opportunity hubs let you choose a deck. Start/home spaces grant no card; the central Return to Start space sends your selected Flunky home.</li><li>Collect product/service, business entity, business plan, leadership, and target customer cards. Optional work contracts can be assigned as staff.</li><li>Keep duplicates in your collection. Choose the cards in your portfolio, name your company, then establish it on your turn. Used cards move into the company record. End your turn to pass play to the next player.</li></ol><h3>Prototype rules</h3><p>The original board artwork and paths are retained. Labels on white circles are a provisional deck map, grey hubs are wild opportunities, and there are no collisions or bonus turns for doubles yet. All five-card combinations still qualify for company formation. The first to reach the selected goal is recorded; play can continue.</p><h3>Business viability</h3><p>The deterministic score is out of 100: industry alignment (30), customer fit (25), entity fit (15), leadership fit (20), and optional staffing synergy (10). A 70+ score is viable; 85+ is strong. In Classic mode all founded companies count toward the goal. In Viable companies mode only 70+ companies count. Inspect the score in the Viability Lab, compare owned cards, and assign optional staff at launch. A founded company keeps its score snapshot. This is a fictional playtest assessment, not real-world business advice.</p><h3>Business operations &amp; economy</h3><p>Each founded company begins with 500 fictional Flunky Credits (FC). At the end of each owner turn it earns revenue, pays overhead and active employee wages, and carries unpaid expenses forward. Manage companies before rolling or after landing. Hire collected work contracts, pause or release employees, reinvest in marketing, efficiency and product development, or expand through five growth stages. Spending is limited by company cash and blocked by unpaid expenses. Operations do not alter founding viability or the existing victory rules.</p><h3>Original portfolio dock</h3><img class="sheet-preview" src="assets/portfolio.webp" alt="Original physical five-card company portfolio dock"><div class="dialog-actions"><button class="primary" data-close>Return to game</button></div>');
 }
 function setup(){
  const currentNames=s.players.map(p=>p.name);
@@ -187,6 +232,9 @@ document.addEventListener('click',e=>{
  if('close' in d){closeModal();return}
  if('continue' in d){s.continued=true;save();closeModal();return}
  if('new' in d){setup();return}
+ if(d.operationsCompany){operationsDashboard(d.operationsCompany,'overview');return}
+ if(d.opsTab){operationsDashboard(opsCompanyId,d.opsTab);return}
+ if(d.opsAction){handleOperationsAction(d);return}
  if(d.library){viewLibrary(d.library);return}
  if(d.card){inspectCard(d.card);return}
  if(d.pawn!==undefined){if(choosePawn(s,Number(d.pawn)))render();return}
@@ -198,6 +246,7 @@ document.addEventListener('click',e=>{
   case 'endTurn':if(nextTurn(s))render();break;
   case 'skipHub':if(s.phase==='hub'&&!Object.values(s.decks).some(a=>a.length)){s.phase='end';render()}break;
   case 'launch':case 'labLaunch':launchDialog();break;
+  case 'operationsBtn':operationsDashboard(undefined,'overview');break;
   case 'viabilityBtn':viabilityLab();break;
   case 'optimizePortfolio':{
    const p=current(s),best=bestOwnedPortfolio(p,getDraftStaff(p));
@@ -213,6 +262,7 @@ document.addEventListener('click',e=>{
  }
 });
 document.addEventListener('change',e=>{
+ if('operationsSelect' in e.target.dataset){operationsDashboard(e.target.value,opsTab);return}
  if(e.target.dataset.select){selectCard(s,e.target.dataset.select,e.target.value);render()}
  if(e.target.dataset.labSelect){
   selectCard(s,e.target.dataset.labSelect,e.target.value);renderPortfolio();save();refreshLab({staff:true});

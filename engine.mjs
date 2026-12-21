@@ -1,5 +1,6 @@
 import {NODES, PLAYERS, REQUIRED, DECKS, CARDS} from './data.mjs';
 import {evaluateViability, goalCount} from './viability.mjs';
+import {initializeCompanyEconomy, settlePlayerCompanies} from './economy.mjs';
 export function shuffle(a,random=Math.random){a=[...a];for(let i=a.length-1;i>0;i--){let j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 export function newGame(count=2,target=1,names=[],random=Math.random,goalMode='classic'){
  const indices=count===2?[0,2]:Array.from({length:count},(_,i)=>i);
@@ -65,6 +66,7 @@ export function createCompany(s,name,staff=[]){
  const p=current(s),ids=REQUIRED.map(cat=>p.selection[cat]),selectedStaff=[...new Set(staff)].filter(id=>p.cards.includes(id)&&CARDS[id].cat==='work');
  const company={id:'company-'+s.turn+'-'+p.companies.length,name:name.trim()||CARDS[p.selection.product].title+' Studio',cards:Object.fromEntries(REQUIRED.map(cat=>[cat,p.selection[cat]])),staff:selectedStaff,turn:s.turn};
  company.viability=evaluateViability(company.cards,company.staff);
+ initializeCompanyEconomy(company,s.turn);
  p.companies.push(company);const used=new Set([...ids,...selectedStaff]);p.cards=p.cards.filter(id=>!used.has(id));
  p.draftStaff=[];
  p.selection={};for(const cat of REQUIRED){const next=p.cards.find(id=>CARDS[id].cat===cat);if(next)p.selection[cat]=next}
@@ -74,5 +76,6 @@ export function createCompany(s,name,staff=[]){
 }
 export function nextTurn(s){
  if(s.phase!=='end')return false;
+ for(const r of settlePlayerCompanies(s))note(s,r.name+' operated: FC '+r.revenue+' revenue, FC '+r.expenses+' expenses, '+(r.profit>=0?'+':'−')+'FC '+Math.abs(r.profit)+' operating profit.');
  s.active=(s.active+1)%s.players.length;s.turn++;s.phase='roll';s.dice=null;s.remaining=0;s.path=[];s.selected=0;s.lastDraw=null;return true;
 }
