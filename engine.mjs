@@ -1,3 +1,4 @@
+import {initializeExchange,advanceExchange} from './exchange.mjs';
 import {NODES, PLAYERS, REQUIRED, DECKS, CARDS} from './data.mjs';
 import {evaluateViability, goalCount} from './viability.mjs';
 import {initializeCompanyEconomy, settlePlayerCompanies} from './economy.mjs';
@@ -9,7 +10,7 @@ export function shuffle(a,random=Math.random){a=[...a];for(let i=a.length-1;i>0;
 export function newGame(count=2,target=1,names=[],random=Math.random,goalMode='classic',options={}){
  const indices=count===2?[0,2]:Array.from({length:count},(_,i)=>i);
  const state={version:1,players:indices.map((idx,i)=>({idx,controller:options.controllers?.[i]==='computer'?'computer':'human',name:names[i]?.trim()||PLAYERS[idx].name,pawns:Array(3).fill(PLAYERS[idx].home),cards:[],selection:{},companies:[]})),active:0,turn:1,target,goalMode:goalMode==='viable'?'viable':'classic',dice:null,selected:0,phase:'roll',remaining:0,path:[],decks:Object.fromEntries(Object.entries(DECKS).map(([k,v])=>[k,shuffle(v.map(c=>c.id),random)])),log:[],winner:null,continued:false,lastDraw:null,movementVersion:1,legacyMove:false,aiPaused:false};
- initializeMarket(state,options.market!==false,Math.floor(random()*4294967296));initializeStrategy(state,options.strategy!==false);initializeGovernance(state,options.governance!==false);return state;
+ initializeMarket(state,options.market!==false,Math.floor(random()*4294967296));initializeStrategy(state,options.strategy!==false);initializeGovernance(state,options.governance!==false);initializeExchange(state,options.exchange!==false);return state;
 }
 export const current=s=>s.players[s.active];
 export function note(s,text){s.log.unshift({turn:s.turn,text});s.log=s.log.slice(0,80)}
@@ -83,5 +84,5 @@ export function createCompany(s,name,staff=[]){
 export function nextTurn(s){
  if(s.phase!=='end')return false;
  for(const r of settlePlayerCompanies(s))note(s,r.name+' operated: FC '+r.revenue+' revenue, FC '+r.expenses+' expenses, '+(r.profit>=0?'+':'−')+'FC '+Math.abs(r.profit)+' operating profit.');
- s.active=(s.active+1)%s.players.length;s.turn++;s.phase='roll';s.dice=null;s.remaining=0;s.path=[];s.selected=0;s.lastDraw=null;s.legacyMove=false;expireOffers(s);advanceGovernance(s);const market=advanceMarket(s);if(market)note(s,'Market round '+market.round+': '+market.event.name+' ('+(market.event.target||'All businesses')+').');return true;
+ s.active=(s.active+1)%s.players.length;s.turn++;s.phase='roll';s.dice=null;s.remaining=0;s.path=[];s.selected=0;s.lastDraw=null;s.legacyMove=false;expireOffers(s);advanceGovernance(s);const market=advanceMarket(s);if(market)note(s,'Market round '+market.round+': '+market.event.name+' ('+(market.event.target||'All businesses')+').');advanceExchange(s);advanceGovernance(s);return true;
 }

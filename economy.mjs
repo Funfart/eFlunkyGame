@@ -1,3 +1,4 @@
+import {recordStockEarnings} from './exchange.mjs';
 /**
  * Local, deterministic fictional business simulation.
  * No real financial transactions, elapsed-time earnings or outside services.
@@ -121,6 +122,7 @@ export function settleCompanyCycle(state,companyId){
  e.totals.revenue+=r.revenue;e.totals.overhead+=r.overhead;e.totals.payroll+=r.payroll;e.totals.expensePayments+=r.paid;
  const financingPaid=r.finance.loanPaid+r.finance.investorPaid;if(financingPaid)e.totals.strategyOut=(e.totals.strategyOut||0)+financingPaid;applyCycleFinance(state,c,r.finance);
  const entry=addLedger(e,'cycle',state.turn,'Operating cycle '+e.cycles,e.cash-r.openingCash,{...r,cycle:e.cycles});
+ recordStockEarnings(state,[{companyId:c.id,...entry}]);
  return econResult(true,'Cycle settled.',{entry});
 }
 export function settlePlayerCompanies(state){

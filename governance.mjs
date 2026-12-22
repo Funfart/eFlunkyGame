@@ -1,3 +1,4 @@
+import {registerListing,stockBuybackQuote,applyStockBuyback} from './exchange.mjs';
 /** Local corporate governance: 100 fixed ownership units, preserved company records, no real securities. */
 import {CARDS} from './data.mjs';
 import {getEconomy,recordStrategyCash,cycleProjection} from './economy.mjs';
@@ -20,11 +21,11 @@ export function initializeGovernance(s,enabled=true){
  return getGovernance(s);
 }
 export const governanceEnabled=s=>getStrategy(s)?.enabled===true&&getGovernance(s)?.enabled===true;
-function govBlank(idx){return {shares:{[idx]:100},publicShares:0,listed:false,listPrice:0,appointments:[],franchises:0,setupSpent:0,parent:null,kind:null}}
+function govBlank(idx){return {shares:{[idx]:100},publicShares:0,treasuryShares:0,listed:false,listPrice:0,appointments:[],franchises:0,setupSpent:0,parent:null,kind:null}}
 export function corporateRecord(s,id){
  const x=govFind(s,id);if(!x)return null;
  const g=getGovernance(s),r=g&&Object.hasOwn(g.records,id)?g.records[id]:govBlank(x.p.idx);
- if(!r||!r.shares||!govInt(r.publicShares)||!govInt(r.listPrice)||typeof r.listed!=='boolean'||!govInt(r.franchises)||r.franchises>2||(r.setupSpent!==undefined&&!govInt(r.setupSpent))||!Array.isArray(r.appointments)||!r.appointments.every(a=>Object.hasOwn(GOV_ROLES,a.role)&&CARDS[a.cardId]?.cat==='team'&&CARDS[a.cardId].title===a.role&&typeof a.founding==='boolean'&&typeof a.active==='boolean'&&(!a.founding||a.cardId===x.c.cards.team))||new Set(r.appointments.map(a=>a.cardId)).size!==r.appointments.length||!Object.entries(r.shares).every(([k,n])=>s.players.some(p=>String(p.idx)===k)&&govInt(n))||Object.values(r.shares).reduce((a,b)=>a+b,0)+r.publicShares!==100||r.shares[x.p.idx]<51)return null;
+ if(!r||!r.shares||!govInt(r.publicShares)||!govInt(r.treasuryShares??0)||(r.treasuryShares||0)>20||!govInt(r.listPrice)||typeof r.listed!=='boolean'||!govInt(r.franchises)||r.franchises>2||(r.setupSpent!==undefined&&!govInt(r.setupSpent))||!Array.isArray(r.appointments)||!r.appointments.every(a=>Object.hasOwn(GOV_ROLES,a.role)&&CARDS[a.cardId]?.cat==='team'&&CARDS[a.cardId].title===a.role&&typeof a.founding==='boolean'&&typeof a.active==='boolean'&&(!a.founding||a.cardId===x.c.cards.team))||new Set(r.appointments.map(a=>a.cardId)).size!==r.appointments.length||!Object.entries(r.shares).every(([k,n])=>s.players.some(p=>String(p.idx)===k)&&govInt(n))||Object.values(r.shares).reduce((a,b)=>a+b,0)+r.publicShares+(r.treasuryShares||0)!==100||r.shares[x.p.idx]<51)return null;
  return r;
 }
 function govMutable(s,id){const g=getGovernance(s);if(!Object.hasOwn(g.records,id))g.records[id]=corporateRecord(s,id);return g.records[id]}
@@ -40,8 +41,8 @@ function govGuard(s,id,owner=true){
 export function corporateChildren(s,id){return (getGovernance(s)&&Object.entries(getGovernance(s).records)||[]).filter(([child,r])=>r?.parent===id&&govFind(s,child)).map(([child,r])=>({id:child,kind:r.kind}))}
 export function corporateLinked(s,id){return !!corporateRecord(s,id)?.parent||corporateChildren(s,id).length>0}
 export function boardActive(s,id){return corporateRecord(s,id)?.appointments.some(a=>a.role==='Board of Directors'&&a.active)===true}
-export function controlValuation(s,id){const x=govFind(s,id),value=companyValuation(s,id);return value===null?null:Math.ceil(value*(governanceEnabled(s)?corporateRecord(s,id)?.shares[x?.p.idx]||100:100)/100)}
-export function corporateSharePrice(s,id){const value=companyValuation(s,id);return value===null?null:Math.max(1,Math.ceil(value/100))}
+export function controlValuation(s,id){const x=govFind(s,id),value=companyValuation(s,id);return value===null?null:Math.ceil(value*(governanceEnabled(s)?corporateRecord(s,id)?.shares[x?.p.idx]||100:100)/(100-(corporateRecord(s,id)?.treasuryShares||0)))}
+export function corporateSharePrice(s,id){const value=companyValuation(s,id);return value===null?null:Math.max(1,Math.ceil(value/(100-(corporateRecord(s,id)?.treasuryShares||0))))}
 function govSpendable(s,x,cost){const f=companyFinance(s,x.c.id);return !x.e.payables&&!f.loan?.arrears&&!f.investor?.owed&&x.e.cash>=cost}
 export function appointLeader(s,id,cardId){
  const x=govGuard(s,id);if(!x.ok)return x;
@@ -75,7 +76,7 @@ export function corporateImpact(s,id){
 }
 // Board motions: recorded share-weighted votes, snapshot ownership; public float abstains.
 function govMotionMatch(m,id,action,target){return m.company===id&&m.action===action&&m.target===(target||'')}
-function govOwnershipKey(r){if(!r)return '';return JSON.stringify([Object.entries(r.shares).sort(),r.publicShares])}
+function govOwnershipKey(r){if(!r)return '';return JSON.stringify([Object.entries(r.shares).sort(),r.publicShares,...(r.treasuryShares?[r.treasuryShares]:[])])}
 export function governanceMotion(s,id,action,target=''){
  const g=getGovernance(s),r=corporateRecord(s,id);
  return g?.motions.find(m=>govMotionMatch(m,id,action,target)&&['pending','approved'].includes(m.status)&&m.ownerKey===govOwnershipKey(r)&&s.turn<=m.expiresTurn)||null;
@@ -87,6 +88,7 @@ function govBoardReady(s,id,action,target=''){
 export function corporateQuote(s,id,action,target=''){
  const x=govFind(s,id),r=corporateRecord(s,id);
  if(!governanceEnabled(s)||!x?.e||!r)return govFail('Corporate record unavailable.');
+ if(action==='buyback')return stockBuybackQuote(s,id,target);
  if(action==='ipo'){
   if(r.listed)return govFail('Company is already listed.');
   if(CARDS[x.c.cards.entity]?.title==='Nonprofit')return govFail('Nonprofit entities cannot list shares in this prototype.');
@@ -141,11 +143,12 @@ export function executeCorporate(s,id,action,target=''){
  const q=corporateQuote(s,id,action,target);if(!q.ok)return q;
  if(action==='merger')return govFail('Send a merger offer through negotiations.');
  if(!govBoardReady(s,id,action,target))return govFail('Requires an approved board motion.');
+ if(action==='buyback'){const motion=governanceMotion(s,id,action,target),result=applyStockBuyback(s,id,target);if(result.ok){if(motion)motion.status='executed';govLog(s,'buyback',id,'Repurchased '+q.quantity+' treasury shares',{amount:q.cost})}return result}
  const r=govMutable(s,id),v=getStrategy(s);
  govConsumeMotion(s,id,action,target);
  if(action==='ipo'){
   r.shares[x.p.idx]-=20;r.publicShares=20;r.listed=true;r.listPrice=q.price;
-  recordStrategyCash(x.c,s.turn,'ipo','Initial public offering (20 shares)',q.proceeds);v.totals.externalFunding+=q.proceeds;x.g.ipoFunding+=q.proceeds;
+  recordStrategyCash(x.c,s.turn,'ipo','Initial public offering (20 shares)',q.proceeds);v.totals.externalFunding+=q.proceeds;x.g.ipoFunding+=q.proceeds;registerListing(s,id);
  }else if(action==='franchise'){
   r.franchises++;r.setupSpent=(r.setupSpent||0)+q.cost;recordStrategyCash(x.c,s.turn,'franchise','Opened franchise '+r.franchises,-q.cost);v.totals.externalPaid+=q.cost;
  }else if(action==='subsidiary'){const child=govMutable(s,target);child.parent=id;child.kind='subsidiary'}
@@ -199,8 +202,8 @@ export function applyCorporateDeal(s,o){
 export function distributeCorporateDividend(s,id,amount){
  const x=govFind(s,id),v=getStrategy(s),r=governanceEnabled(s)?corporateRecord(s,id):null;
  if(!r){v.wallets[x.p.idx]+=amount;return}
- let remaining=amount;
- for(const [idx,shares] of Object.entries(r.shares))if(Number(idx)!==x.p.idx){const part=Math.floor(amount*shares/100);v.wallets[idx]+=part;remaining-=part}
- const publicPart=Math.floor(amount*r.publicShares/100);remaining-=publicPart;v.totals.externalPaid+=publicPart;getGovernance(s).publicDividends+=publicPart;v.wallets[x.p.idx]+=remaining;
+ let remaining=amount;const outstanding=100-(r.treasuryShares||0);
+ for(const [idx,shares] of Object.entries(r.shares))if(Number(idx)!==x.p.idx){const part=Math.floor(amount*shares/outstanding);v.wallets[idx]+=part;remaining-=part}
+ const publicPart=Math.floor(amount*r.publicShares/outstanding);remaining-=publicPart;v.totals.externalPaid+=publicPart;getGovernance(s).publicDividends+=publicPart;v.wallets[x.p.idx]+=remaining;
  govLog(s,'dividend',id,'Distributed shareholder dividend',{amount,publicPart});
 }
