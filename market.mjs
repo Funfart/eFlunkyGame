@@ -69,7 +69,8 @@ export function marketImpact(s,c){
  const neutral={enabled:false,round:m?.round??null,cycle:'Stable',industry,customer,industryIndex:100,customerIndex:100,macroRevenue:100,macroCost:100,industryRivals:0,customerRivals:0,competitionPenalty:0,event:null,eventRevenue:0,eventCost:0,revenueFactor:100,costFactor:100};
  if(!m?.enabled)return neutral;
  const own=s.players.find(p=>p.companies.includes(c)||p.companies.some(x=>x.id===c.id));
- const others=m.competition.filter(x=>x.owner!==own?.idx);
+ const openingOwner=m.competition.find(x=>x.id===c.id)?.owner??own?.idx;
+ const others=m.competition.filter(x=>x.owner!==openingOwner&&x.id!==c.id);
  const industryRivals=others.filter(x=>x.industry===industry).length,customerRivals=others.filter(x=>x.customer===customer).length;
  const penalty=Math.min(24,industryRivals*4+customerRivals*3),macro=MARKET_CYCLES[m.cycle];
  const event=m.event&&(m.event.scope==='all'||(m.event.scope==='industry'&&m.event.target===industry)||(m.event.scope==='customer'&&m.event.target===customer))?m.event:null;

@@ -225,7 +225,8 @@ export function companyViability(company){
   return company.viability?.version===VIABILITY_VERSION?company.viability:evaluateViability(company.cards,company.staff||[]);
 }
 export function goalCount(state, player){
-  return state.goalMode==='viable'?player.companies.filter(c=>companyViability(c).viable).length:player.companies.length;
+  const founded=(state.players||[player]).flatMap(p=>p.companies.filter(c=>(c.founderIdx??p.idx)===player.idx));
+  return state.goalMode==='viable'?founded.filter(c=>companyViability(c).viable).length:founded.length;
 }
 
 export function getDraftStaff(player){

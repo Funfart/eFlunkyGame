@@ -3,7 +3,9 @@
  * No real financial transactions, elapsed-time earnings or outside services.
  * Company founding cards / viability and victory conditions are immutable inputs.
  */
+import {corporateImpact} from './governance.mjs';
 import {CARDS} from './data.mjs';
+import {partnershipBonus,financeProjection,applyCycleFinance,companyFinance} from './strategy.mjs';
 import {marketImpact} from './market.mjs';
 import {companyViability, staffAssessment} from './viability.mjs';
 export const ECONOMY_VERSION=1;
@@ -25,7 +27,7 @@ function validEconomy(e){
   Array.isArray(e.employees)&&e.employees.every(r=>CARDS[r.cardId]?.cat==='work'&&['active','paused','released'].includes(r.status))&&
   new Set(e.employees.map(r=>r.cardId)).size===e.employees.length&&Array.isArray(e.ledger)&&validMoney(e.sequence)&&
   validMoney(e.cycles)&&validMoney(e.profitableCycles)&&e.profitableCycles<=e.cycles&&
-  (e.lastCycleTurn===null||validMoney(e.lastCycleTurn))&&totalKeys.every(k=>validMoney(e.totals?.[k]));
+  (e.lastCycleTurn===null||validMoney(e.lastCycleTurn))&&totalKeys.every(k=>validMoney(e.totals?.[k]))&&['strategyIn','strategyOut'].every(k=>e.totals[k]===undefined||validMoney(e.totals[k]));
 }
 /** Existing malformed records are never silently replaced or recapitalized. */
 export function getEconomy(company){return validEconomy(company?.economy)?company.economy:null}
@@ -34,6 +36,14 @@ function addLedger(e,type,turn,label,delta,fields={}){
  e.ledger.push(entry);
  if(e.ledger.length>120)e.ledger=e.ledger.slice(-120);
  return entry;
+}
+/** Strategy flows are kept out of the operating profit; totals support reconciliation. */
+export function recordStrategyCash(company,turn,type,label,delta,fields={}){
+ const e=getEconomy(company);if(!e||!Number.isSafeInteger(delta)||e.cash+delta<0)throw Error('Invalid strategy cash mutation');
+ e.cash+=delta;
+ if(delta>0)e.totals.strategyIn=(e.totals.strategyIn||0)+delta;
+ if(delta<0)e.totals.strategyOut=(e.totals.strategyOut||0)-delta;
+ return addLedger(e,type,turn,label,delta,fields);
 }
 export function initializeCompanyEconomy(company,turn=company.turn||0){
  if(Object.prototype.hasOwnProperty.call(company,'economy'))return getEconomy(company);
@@ -68,15 +78,18 @@ export function cycleProjection(company,state=null){
  const workforce=companyActiveEmployees(e).map(r=>employeeProjection(company,r.cardId)).filter(Boolean);
  const employeeRevenue=workforce.reduce((a,r)=>a+r.revenue,0);
  const baseRevenue=Math.floor((35+coreScore*1.4)*(100+(e.stage-1)*40)/100);
- const unadjustedRevenue=baseRevenue+e.upgrades.marketing*22+e.upgrades.product*28+employeeRevenue;
- const unadjustedOverhead=Math.max(45,85+(e.stage-1)*30+e.upgrades.marketing*6+e.upgrades.product*8-e.upgrades.efficiency*12);
+ const corporate=corporateImpact(state,company.id);
+ const unadjustedRevenue=corporate.leadershipRevenue+corporate.expansionRevenue+baseRevenue+e.upgrades.marketing*22+e.upgrades.product*28+employeeRevenue;
+ const unadjustedOverhead=Math.max(45,85+corporate.leadershipOverhead+corporate.expansionOverhead+(e.stage-1)*30+e.upgrades.marketing*6+e.upgrades.product*8-e.upgrades.efficiency*12);
  const market=marketImpact(state,company);
- const revenue=Math.round(unadjustedRevenue*market.revenueFactor/100),overhead=Math.max(45,Math.round(unadjustedOverhead*market.costFactor/100));
- const payroll=workforce.reduce((a,r)=>a+r.wage,0);
+ const partnerBonus=partnershipBonus(state,company.id),marketRevenue=Math.round(unadjustedRevenue*market.revenueFactor/100),partnerRevenue=Math.round(marketRevenue*partnerBonus/100);
+ const revenue=marketRevenue+partnerRevenue,overhead=Math.max(45,Math.round(unadjustedOverhead*market.costFactor/100));
+ const payroll=workforce.reduce((a,r)=>a+r.wage,0)+corporate.leadershipPayroll;
  const expenses=overhead+payroll,profit=revenue-expenses;
  const due=e.payables+expenses,paid=Math.min(e.cash+revenue,due);
- return {coreScore,baseRevenue,employeeRevenue,unadjustedRevenue,unadjustedOverhead,market,revenue,overhead,payroll,expenses,profit,paid,
-  openingCash:e.cash,openingPayables:e.payables,closingCash:e.cash+revenue-paid,closingPayables:due-paid};
+ const finance=financeProjection(state,company,profit,e.cash+revenue-paid,due-paid);
+ return {coreScore,baseRevenue,employeeRevenue,unadjustedRevenue,unadjustedOverhead,corporate,market,partnerBonus,partnerRevenue,finance,revenue,overhead,payroll,expenses,profit,paid,
+  openingCash:e.cash,openingPayables:e.payables,closingCash:finance.closingCash,closingPayables:due-paid};
 }
 function ownedEconomy(state,companyId){
  const p=state.players?.[state.active],c=p?.companies?.find(x=>x.id===companyId);
@@ -99,13 +112,14 @@ export function settleCompanyCycle(state,companyId){
  const o=ownedEconomy(state,companyId);
  if(!o)return econResult(false,'Company is not owned by the active player.');
  const {c,e}=o;if(!e)return econResult(false,'Operations record is unavailable.');
- if(e.lastCycleTurn!==null&&e.lastCycleTurn>=state.turn)return econResult(false,'This turn has already been settled.');
+ if(e.lastCycleTurn!==null&&(e.lastCycleTurn>=state.turn||(c.transferredRound===Math.floor((state.turn-1)/state.players.length)+1&&Math.floor((e.lastCycleTurn-1)/state.players.length)+1===c.transferredRound)))return econResult(false,'This turn has already been settled.');
  const r=cycleProjection(c,state);
  // All values are determined before the mutation. Mark the turn in the same
  // serialized state as the cash/payables changes and append its sole receipt.
  e.cash=r.closingCash;e.payables=r.closingPayables;e.lastCycleTurn=state.turn;e.cycles++;
  if(r.profit>0)e.profitableCycles++;
  e.totals.revenue+=r.revenue;e.totals.overhead+=r.overhead;e.totals.payroll+=r.payroll;e.totals.expensePayments+=r.paid;
+ const financingPaid=r.finance.loanPaid+r.finance.investorPaid;if(financingPaid)e.totals.strategyOut=(e.totals.strategyOut||0)+financingPaid;applyCycleFinance(state,c,r.finance);
  const entry=addLedger(e,'cycle',state.turn,'Operating cycle '+e.cycles,e.cash-r.openingCash,{...r,cycle:e.cycles});
  return econResult(true,'Cycle settled.',{entry});
 }
@@ -124,31 +138,32 @@ function purchaseGuard(e,cost){
  if(e.cash<cost)return 'Insufficient company cash.';
  return null;
 }
-export function investmentQuote(company,kind){
+function financeSpendingGuard(state,id){const f=companyFinance(state,id);return f?.loan?.arrears||f?.investor?.owed?'Settle overdue financing obligations first.':null}
+export function investmentQuote(company,kind,state=null){
  const e=getEconomy(company),option=Object.prototype.hasOwnProperty.call(INVESTMENTS,kind)?INVESTMENTS[kind]:null;
  if(!e||!option)return null;
  const level=e.upgrades[kind],cost=option.base+option.step*level;
- const reason=level>=option.limit?'Maximum level reached.':purchaseGuard(e,cost);
+ const reason=level>=option.limit?'Maximum level reached.':financeSpendingGuard(state,company.id)||purchaseGuard(e,cost);
  return {kind,level,cost,allowed:!reason,reason,limit:option.limit,title:option.title,description:option.description};
 }
 export function investInCompany(state,companyId,kind){
  const g=guardManagement(state,companyId);if(!g.ok)return g;
- const q=investmentQuote(g.c,kind);
+ const q=investmentQuote(g.c,kind,state);
  if(!q)return econResult(false,'Unknown investment.');
  if(!q.allowed)return econResult(false,q.reason);
  const {e}=g;e.cash-=q.cost;e.upgrades[kind]++;e.totals.reinvestment+=q.cost;
  const entry=addLedger(e,'investment',state.turn,q.title+' — level '+e.upgrades[kind],-q.cost,{kind,level:e.upgrades[kind],cost:q.cost});
  return econResult(true,q.title+' upgraded.',{entry});
 }
-export function expansionQuote(company){
+export function expansionQuote(company,state=null){
  const e=getEconomy(company);if(!e)return null;
  const cost=180+(e.stage-1)*120;
- const reason=e.stage>=GROWTH_MAX?'Maximum growth stage reached.':e.profitableCycles<e.stage?'Requires '+e.stage+' profitable operating cycle'+(e.stage===1?'':'s')+'.':purchaseGuard(e,cost);
+ const reason=e.stage>=GROWTH_MAX?'Maximum growth stage reached.':e.profitableCycles<e.stage?'Requires '+e.stage+' profitable operating cycle'+(e.stage===1?'':'s')+'.':financeSpendingGuard(state,company.id)||purchaseGuard(e,cost);
  return {cost,allowed:!reason,reason,stage:e.stage,nextStage:COMPANY_STAGES[e.stage]||null,requiredProfitable:e.stage};
 }
 export function expandCompany(state,companyId){
  const g=guardManagement(state,companyId);if(!g.ok)return g;
- const q=expansionQuote(g.c);if(!q.allowed)return econResult(false,q.reason);
+ const q=expansionQuote(g.c,state);if(!q.allowed)return econResult(false,q.reason);
  const {e}=g;e.cash-=q.cost;e.stage++;e.totals.reinvestment+=q.cost;
  const entry=addLedger(e,'expansion',state.turn,'Expanded to '+COMPANY_STAGES[e.stage-1],-q.cost,{stage:e.stage,cost:q.cost});
  return econResult(true,'Company expanded to '+COMPANY_STAGES[e.stage-1]+'.',{entry});
@@ -160,7 +175,7 @@ export function hiringQuote(state,companyId,cardId){
  // A historical founding, assigned or released card is never sold or reused.
  if(p.companies.some(other=>(other.staff||[]).includes(cardId)||getEconomy(other)?.employees.some(r=>r.cardId===cardId)))return econResult(false,'This contract is already assigned or retired.');
  if(companyEmployees(e).length>=companyCapacity(e))return econResult(false,'Staff capacity reached. Expand the company or release a contract.');
- const reason=purchaseGuard(e,HIRE_COST);
+ const reason=financeSpendingGuard(state,c.id)||purchaseGuard(e,HIRE_COST);
  if(reason)return econResult(false,reason);
  return econResult(true,'Available to hire.',{cost:HIRE_COST,projection:employeeProjection(c,cardId)});
 }
