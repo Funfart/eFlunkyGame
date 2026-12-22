@@ -23,6 +23,7 @@ export function supplyRecord(s,id){
  const x=getSupply(s),company=supplyFind(s,id);if(!x||!company)return null;
  const r=supplyHas(x.records,id)?x.records[id]:supplyBlank();
  if(!r||typeof r.active!=='boolean'||!supplyHas(SUPPLIERS,r.supplier)||!supplyHas(SUPPLY_CHANNELS,r.channel)||!supplyHas(SUPPLY_FREIGHT,r.freight)||!['lean','buffer','stockpile'].includes(r.policy)||!['factory','warehouse','logistics'].every(k=>supplyInt(r[k])&&r[k]<=3)||!supplyInt(r.inputs)||!supplyInt(r.inventory)||!Array.isArray(r.history)||!supplyTotals.every(k=>supplyInt(r.totals?.[k]))||!(r.lastTurn===null||supplyInt(r.lastTurn)))return null;
+ if(r.totals.priceDiscount!==undefined&&!supplyInt(r.totals.priceDiscount))return null;
  if(r.inputs!==r.totals.purchased-r.totals.produced||r.inventory!==r.totals.produced-r.totals.wholesale-r.totals.retail)return null;
  const cap=supplyCapacity(company.c,r);if(!cap||r.inputs>cap.warehouse||r.inventory>cap.warehouse)return null;
  return r;
@@ -56,6 +57,7 @@ export function supplyProjection(s,c,directRevenue,baseOverhead,market,override=
  const r=record,cap=supplyCapacity(c,r),supplier=SUPPLIERS[r.supplier],freight=SUPPLY_FREIGHT[r.freight],channel=SUPPLY_CHANNELS[r.channel];
  const disrupted=market?.event==='Supply disruption',availability=Math.floor(supplier.capacity*(disrupted?supplier.disruption:100)/100);
  const inputCost=Math.max(1,Math.round(supplier.cost*(market?.costFactor||100)/100)),conversionCost=2;
+ const priceFactor=market?.competitionPriceFactor||100,wholesalePrice=Math.round(SUPPLY_CHANNELS.wholesale.price*priceFactor/100),retailPrice=Math.round(SUPPLY_CHANNELS.retail.price*priceFactor/100);
  const demand=Math.max(0,Math.round(directRevenue/32*channel.demand/100));
  const demandWholesale=r.channel==='wholesale'?demand:r.channel==='mixed'?Math.ceil(demand/2):0,demandRetail=demand-demandWholesale;
  const buffer=r.policy==='lean'?0:r.policy==='buffer'?3:cap.production;
@@ -72,7 +74,7 @@ export function supplyProjection(s,c,directRevenue,baseOverhead,market,override=
   let cash=budget-procurement-manufacturing,space=Math.min(available,cap.shipping);
   const wholesale=Math.min(demandWholesale,space,Math.floor(cash/freight.wholesale));space-=wholesale;cash-=wholesale*freight.wholesale;
   const retail=Math.min(demandRetail,space,Math.floor(cash/freight.retail));cash-=retail*freight.retail;
-  const sold=wholesale+retail,revenue=wholesale*SUPPLY_CHANNELS.wholesale.price+retail*SUPPLY_CHANNELS.retail.price;
+  const sold=wholesale+retail,revenue=wholesale*wholesalePrice+retail*retailPrice;
   const score=sold*100000+revenue*100+produced;
   if(!best||score>best.score)best={score,purchased,produced,wholesale,retail,sold,revenue,procurement,manufacturing,freightCost:wholesale*freight.wholesale+retail*freight.retail};
  }
@@ -82,7 +84,7 @@ export function supplyProjection(s,c,directRevenue,baseOverhead,market,override=
  const extra=r.policy==='stockpile'?Math.max(0,Math.min(4-rawLeft,availability-b.purchased,cap.warehouse-rawLeft,Math.floor((budget-b.procurement-b.manufacturing-b.freightCost-100)/inputCost))):0;
  const inputs=rawLeft+extra,inventory=r.inventory+b.produced-b.sold,storage=Math.ceil((inputs+inventory)/4);
  const overhead=baseOverhead+b.procurement+extra*inputCost+b.manufacturing+b.freightCost+storage;
- return {active:true,supplier:r.supplier,channel:r.channel,freight:r.freight,policy:r.policy,capacity:cap,availability,disrupted,inputCost,conversionCost,demand,demandWholesale,demandRetail,openingInputs:r.inputs,openingInventory:r.inventory,purchased:b.purchased+extra,produced:b.produced,wholesale:b.wholesale,retail:b.retail,sold:b.sold,unfulfilled:demand-b.sold,inputs,inventory,procurement:b.procurement+extra*inputCost,manufacturing:b.manufacturing,freightCost:b.freightCost,storage,revenue:b.revenue,overhead,directRevenue,baseOverhead};
+ return {active:true,...(priceFactor!==100?{wholesalePrice,retailPrice}:{}),supplier:r.supplier,channel:r.channel,freight:r.freight,policy:r.policy,capacity:cap,availability,disrupted,inputCost,conversionCost,demand,demandWholesale,demandRetail,openingInputs:r.inputs,openingInventory:r.inventory,purchased:b.purchased+extra,produced:b.produced,wholesale:b.wholesale,retail:b.retail,sold:b.sold,unfulfilled:demand-b.sold,inputs,inventory,procurement:b.procurement+extra*inputCost,manufacturing:b.manufacturing,freightCost:b.freightCost,storage,revenue:b.revenue,overhead,directRevenue,baseOverhead};
 }
 /** Only the existing exactly-once company operating settlement invokes this. */
 export function applySupplyCycle(s,c,plan){
@@ -91,5 +93,6 @@ export function applySupplyCycle(s,c,plan){
  r.inputs=plan.inputs;r.inventory=plan.inventory;r.lastTurn=s.turn;const t=r.totals;
  for(const k of ['purchased','produced','wholesale','retail','procurement','manufacturing','storage','unfulfilled'])t[k]+=plan[k];
  t.freight+=plan.freightCost;t.sales+=plan.revenue;t.cycles++;
+ if(plan.wholesalePrice!==undefined)t.priceDiscount=(t.priceDiscount||0)+plan.wholesale*29+plan.retail*40-plan.revenue;
  r.history.push({turn:s.turn,...plan});if(r.history.length>40)r.history=r.history.slice(-40);
 }

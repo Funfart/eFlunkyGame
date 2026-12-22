@@ -1,3 +1,4 @@
+import {rivalImpact} from './rivalry.mjs';
 import {supplyProjection,applySupplyCycle} from './supply.mjs';
 import {innovationImpact} from './innovation.mjs';
 import {recordStockEarnings} from './exchange.mjs';
@@ -89,15 +90,18 @@ export function cycleProjection(company,state=null){
  const corporate=corporateImpact(state,company.id),innovation=innovationImpact(state,company);
  const unadjustedRevenue=innovation.revenue+corporate.leadershipRevenue+corporate.expansionRevenue+baseRevenue+e.upgrades.marketing*22+e.upgrades.product*28+employeeRevenue;
  const unadjustedOverhead=Math.max(45,85+innovation.overhead+corporate.leadershipOverhead+corporate.expansionOverhead+(e.stage-1)*30+e.upgrades.marketing*6+e.upgrades.product*8-e.upgrades.efficiency*12);
- const market=marketImpact(state,company);
+ const rivalry=rivalImpact(state,company),market=marketImpact(state,company);
+ if(rivalry.enabled&&rivalry.priceFactor!==100)market.competitionPriceFactor=rivalry.priceFactor;
  const partnerBonus=partnershipBonus(state,company.id),marketRevenue=Math.round(unadjustedRevenue*market.revenueFactor*(100+innovation.shareBonus)/10000),partnerRevenue=Math.round(marketRevenue*partnerBonus/100);
- const directRevenue=marketRevenue+partnerRevenue,baseOverhead=Math.max(45,Math.round(unadjustedOverhead*market.costFactor/100));
- const supply=supplyProjection(state,company,directRevenue,baseOverhead,market),revenue=supply.revenue,overhead=supply.overhead;
+ const directRevenue=Math.round((marketRevenue+partnerRevenue)*rivalry.demandFactor/100),baseOverhead=Math.max(45,Math.round(unadjustedOverhead*market.costFactor/100));
+ const supply=supplyProjection(state,company,directRevenue,baseOverhead,market);
+ if(!supply.active)supply.revenue=Math.round(supply.revenue*rivalry.priceFactor/100);
+ const revenue=supply.revenue,overhead=supply.overhead;
  const payroll=workforce.reduce((a,r)=>a+r.wage,0)+corporate.leadershipPayroll;
  const expenses=overhead+payroll,profit=revenue-expenses;
  const due=e.payables+expenses,paid=Math.min(e.cash+revenue,due);
  const finance=financeProjection(state,company,profit,e.cash+revenue-paid,due-paid);
- return {coreScore,baseRevenue,employeeRevenue,unadjustedRevenue,unadjustedOverhead,corporate,innovation,supply,directRevenue,baseOverhead,market,partnerBonus,partnerRevenue,finance,revenue,overhead,payroll,expenses,profit,paid,
+ return {...(rivalry.enabled?{rivalry}:{}),coreScore,baseRevenue,employeeRevenue,unadjustedRevenue,unadjustedOverhead,corporate,innovation,supply,directRevenue,baseOverhead,market,partnerBonus,partnerRevenue,finance,revenue,overhead,payroll,expenses,profit,paid,
   openingCash:e.cash,openingPayables:e.payables,closingCash:finance.closingCash,closingPayables:due-paid};
 }
 function ownedEconomy(state,companyId){

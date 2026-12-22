@@ -1,3 +1,5 @@
+import {newContactPlayers} from './networking.mjs';
+import {aiRivalryEnd} from './rivalry.mjs';
 import {aiSupplyEnd} from './ai-supply.mjs';
 import {aiInnovationEnd,aiInnovationRespond} from './ai-innovation.mjs';
 import {aiExchangeDefend,aiExchangeEnd} from './ai-exchange.mjs';
@@ -39,7 +41,7 @@ export function aiMoveChoice(s){
  for(const index of indices){
   const paths=s.path.length>1?validPaths(s):pathsFrom(p.pawns[index],s.remaining,[],s.legacyMove===true);
   for(const [id,path] of paths){
-   const score=destinationValue(s,id);
+   const score=destinationValue(s,id)+newContactPlayers(s,id).length*2;
    if(!best||score>best.score)best={index,id,path,score};
   }
  }
@@ -93,7 +95,7 @@ export function aiStep(s,random=Math.random){
    }
   }
   aiManage(s,p);const corporateOffer=aiCorporateEnd(s);if(corporateOffer?.ok)note(s,p.name+' proposed '+corporateOffer.offer.type+' offer #'+corporateOffer.offer.id+'.');const offer=aiStrategyEnd(s);if(offer?.ok)note(s,p.name+' proposed '+offer.offer.type+' offer #'+offer.offer.id+'.');
-  aiInnovationEnd(s);aiSupplyEnd(s);const stock=aiExchangeEnd(s);if(stock?.ok)note(s,p.name+' · '+stock.message);
+  aiInnovationEnd(s);aiSupplyEnd(s);aiRivalryEnd(s);const stock=aiExchangeEnd(s);if(stock?.ok)note(s,p.name+' · '+stock.message);
   return {ok:nextTurn(s),action:'end'};
  }
  return {ok:false,reason:'Unknown game phase'};

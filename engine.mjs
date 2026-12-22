@@ -1,3 +1,5 @@
+import {initializeNetworking,recordEncounter} from './networking.mjs';
+import {initializeRivalry,assessRivalryCycle,allHistoricalCompanies} from './rivalry.mjs';
 import {initializeSupply} from './supply.mjs';
 import {initializeInnovation,advanceInnovation} from './innovation.mjs';
 import {initializeExchange,advanceExchange} from './exchange.mjs';
@@ -12,7 +14,7 @@ export function shuffle(a,random=Math.random){a=[...a];for(let i=a.length-1;i>0;
 export function newGame(count=2,target=1,names=[],random=Math.random,goalMode='classic',options={}){
  const indices=count===2?[0,2]:Array.from({length:count},(_,i)=>i);
  const state={version:1,players:indices.map((idx,i)=>({idx,controller:options.controllers?.[i]==='computer'?'computer':'human',name:names[i]?.trim()||PLAYERS[idx].name,pawns:Array(3).fill(PLAYERS[idx].home),cards:[],selection:{},companies:[]})),active:0,turn:1,target,goalMode:goalMode==='viable'?'viable':'classic',dice:null,selected:0,phase:'roll',remaining:0,path:[],decks:Object.fromEntries(Object.entries(DECKS).map(([k,v])=>[k,shuffle(v.map(c=>c.id),random)])),log:[],winner:null,continued:false,lastDraw:null,movementVersion:1,legacyMove:false,aiPaused:false};
- initializeMarket(state,options.market!==false,Math.floor(random()*4294967296));initializeStrategy(state,options.strategy!==false);initializeGovernance(state,options.governance!==false);initializeExchange(state,options.exchange!==false);initializeInnovation(state,options.innovation!==false);initializeSupply(state,options.supply!==false);return state;
+ initializeMarket(state,options.market!==false,Math.floor(random()*4294967296));initializeStrategy(state,options.strategy!==false);initializeGovernance(state,options.governance!==false);initializeExchange(state,options.exchange!==false);initializeInnovation(state,options.innovation!==false);initializeSupply(state,options.supply!==false);initializeNetworking(state,options.networking===true);initializeRivalry(state,options.rivalry===true);return state;
 }
 export const current=s=>s.players[s.active];
 export function note(s,text){s.log.unshift({turn:s.turn,text});s.log=s.log.slice(0,80)}
@@ -46,6 +48,7 @@ export function draw(s,category){
 export function finishLanding(s){
  const p=current(s),node=NODES[p.pawns[s.selected]];
  s.remaining=0;s.lastDraw=null;
+ for(const name of recordEncounter(s,node.id))note(s,p.name+' exchanged business cards with '+name+'.');
  if(node.type==='return'){
   p.pawns[s.selected]=PLAYERS[p.idx].home;note(s,p.name+' returned Flunky '+(s.selected+1)+' to start.');s.phase='end';
  } else if(node.type==='hub'){s.phase='hub';note(s,p.name+' landed on an opportunity hub.')}
@@ -72,7 +75,7 @@ export function ready(p){return REQUIRED.every(cat=>p.cards.includes(p.selection
 export function createCompany(s,name,staff=[]){
  if(s.phase!=='end'||!ready(current(s)))return null;
  const p=current(s),ids=REQUIRED.map(cat=>p.selection[cat]),selectedStaff=[...new Set(staff)].filter(id=>p.cards.includes(id)&&CARDS[id].cat==='work');
- let suffix=p.companies.length,id='company-'+s.turn+'-'+suffix;while(s.players.some(x=>x.companies.some(c=>c.id===id)))id='company-'+s.turn+'-'+(++suffix);
+ let suffix=p.companies.length,id='company-'+s.turn+'-'+suffix;while(s.players.some(x=>allHistoricalCompanies(x).some(c=>c.id===id)))id='company-'+s.turn+'-'+(++suffix);
  const company={id,founderIdx:p.idx,name:name.trim()||CARDS[p.selection.product].title+' Studio',cards:Object.fromEntries(REQUIRED.map(cat=>[cat,p.selection[cat]])),staff:selectedStaff,turn:s.turn};
  company.viability=evaluateViability(company.cards,company.staff);
  initializeCompanyEconomy(company,s.turn);
@@ -85,6 +88,7 @@ export function createCompany(s,name,staff=[]){
 }
 export function nextTurn(s){
  if(s.phase!=='end')return false;
- for(const r of settlePlayerCompanies(s))note(s,r.name+' operated: FC '+r.revenue+' revenue, FC '+r.expenses+' expenses, '+(r.profit>=0?'+':'−')+'FC '+Math.abs(r.profit)+' operating profit.');
+ const results=settlePlayerCompanies(s);for(const r of results)note(s,r.name+' operated: FC '+r.revenue+' revenue, FC '+r.expenses+' expenses, '+(r.profit>=0?'+':'−')+'FC '+Math.abs(r.profit)+' operating profit.');
+ for(const message of assessRivalryCycle(s,results))note(s,message);
  s.active=(s.active+1)%s.players.length;s.turn++;s.phase='roll';s.dice=null;s.remaining=0;s.path=[];s.selected=0;s.lastDraw=null;s.legacyMove=false;expireOffers(s);advanceGovernance(s);const market=advanceMarket(s);if(market)note(s,'Market round '+market.round+': '+market.event.name+' ('+(market.event.target||'All businesses')+').');for(const message of advanceInnovation(s))note(s,message);advanceExchange(s);advanceGovernance(s);return true;
 }

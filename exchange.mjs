@@ -192,5 +192,6 @@ export function investorPortfolio(s,idx){
   const l=stockListing(s,c.id),price=l?.price||corporateSharePrice(s,c.id)||0;
   holdings.push({company:c.id,name:c.name,controller:p.idx,shares,listed:!!r.listed,price,value:shares*price,change:l?(l.price-l.previous)*shares:0});
  }
+ for(const p of s.players)for(const c of p.bustCompanies||[]){const r=s.governance?.records[c.id],shares=r?.shares?.[idx]||(r?0:p.idx===idx?100:0);if(shares)holdings.push({company:c.id,name:c.name,controller:p.idx,shares,listed:false,price:0,value:0,change:0,bust:true});}
  const equity=holdings.reduce((n,h)=>n+h.value,0),wallet=walletBalance(s,idx);return {holdings,equity,wallet,netWorth:wallet+equity,change:holdings.reduce((n,h)=>n+h.change,0)};
 }
