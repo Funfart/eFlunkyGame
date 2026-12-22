@@ -1,16 +1,19 @@
 import {NODES, PLAYERS, REQUIRED, DECKS, CARDS} from './data.mjs';
 import {evaluateViability, goalCount} from './viability.mjs';
 import {initializeCompanyEconomy, settlePlayerCompanies} from './economy.mjs';
+import {clockwiseNeighbors} from './movement.mjs';
+import {initializeMarket,advanceMarket} from './market.mjs';
 export function shuffle(a,random=Math.random){a=[...a];for(let i=a.length-1;i>0;i--){let j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
-export function newGame(count=2,target=1,names=[],random=Math.random,goalMode='classic'){
+export function newGame(count=2,target=1,names=[],random=Math.random,goalMode='classic',options={}){
  const indices=count===2?[0,2]:Array.from({length:count},(_,i)=>i);
- return {version:1,players:indices.map((idx,i)=>({idx,name:names[i]?.trim()||PLAYERS[idx].name,pawns:Array(3).fill(PLAYERS[idx].home),cards:[],selection:{},companies:[]})),active:0,turn:1,target,goalMode:goalMode==='viable'?'viable':'classic',dice:null,selected:0,phase:'roll',remaining:0,path:[],decks:Object.fromEntries(Object.entries(DECKS).map(([k,v])=>[k,shuffle(v.map(c=>c.id),random)])),log:[],winner:null,continued:false,lastDraw:null};
+ const state={version:1,players:indices.map((idx,i)=>({idx,controller:options.controllers?.[i]==='computer'?'computer':'human',name:names[i]?.trim()||PLAYERS[idx].name,pawns:Array(3).fill(PLAYERS[idx].home),cards:[],selection:{},companies:[]})),active:0,turn:1,target,goalMode:goalMode==='viable'?'viable':'classic',dice:null,selected:0,phase:'roll',remaining:0,path:[],decks:Object.fromEntries(Object.entries(DECKS).map(([k,v])=>[k,shuffle(v.map(c=>c.id),random)])),log:[],winner:null,continued:false,lastDraw:null,movementVersion:1,legacyMove:false,aiPaused:false};
+ initializeMarket(state,options.market!==false,Math.floor(random()*4294967296));return state;
 }
 export const current=s=>s.players[s.active];
 export function note(s,text){s.log.unshift({turn:s.turn,text});s.log=s.log.slice(0,80)}
-export function pathsFrom(start,length,visited=[]){
+export function pathsFrom(start,length,visited=[],legacy=false){
  const routes=new Map(),seen=new Set(visited);seen.add(start);
- function visit(id,left,path){if(!left){if(!routes.has(id))routes.set(id,path);return}for(const next of NODES[id].edges){if(!seen.has(next)){seen.add(next);visit(next,left-1,[...path,next]);seen.delete(next)}}}
+ function visit(id,left,path){if(!left){if(!routes.has(id))routes.set(id,path);return}for(const next of clockwiseNeighbors(id,path.length>1?path.at(-2):visited.at(-1),legacy)){if(!seen.has(next)){seen.add(next);visit(next,left-1,[...path,next]);seen.delete(next)}}}
  visit(start,length,[start]);return routes;
 }
 export function roll(s,random=Math.random){
@@ -23,11 +26,11 @@ export function choosePawn(s,index){
  if(!['roll','move'].includes(s.phase)||s.path.length>1||!Number.isInteger(index)||index<0||index>2)return false;
  s.selected=index;s.path=[];return true;
 }
-export function validPaths(s){return s.phase==='move'?pathsFrom(current(s).pawns[s.selected],s.remaining,s.path.slice(0,-1)):new Map()}
+export function validPaths(s){return s.phase==='move'?pathsFrom(current(s).pawns[s.selected],s.remaining,s.path.slice(0,-1),s.legacyMove===true):new Map()}
 export function validSteps(s){
  if(s.phase!=='move')return [];
  const p=current(s).pawns[s.selected],seen=new Set([...s.path,p]);
- return NODES[p].edges.filter(n=>!seen.has(n)&&pathsFrom(n,s.remaining-1,[...seen]).size>0);
+ return clockwiseNeighbors(p,s.path.at(-2),s.legacyMove===true).filter(n=>!seen.has(n)&&pathsFrom(n,s.remaining-1,[...seen],s.legacyMove===true).size>0);
 }
 export function draw(s,category){
  if(!s.decks[category]?.length){note(s,'The '+category+' deck is empty.');return null}
@@ -77,5 +80,5 @@ export function createCompany(s,name,staff=[]){
 export function nextTurn(s){
  if(s.phase!=='end')return false;
  for(const r of settlePlayerCompanies(s))note(s,r.name+' operated: FC '+r.revenue+' revenue, FC '+r.expenses+' expenses, '+(r.profit>=0?'+':'−')+'FC '+Math.abs(r.profit)+' operating profit.');
- s.active=(s.active+1)%s.players.length;s.turn++;s.phase='roll';s.dice=null;s.remaining=0;s.path=[];s.selected=0;s.lastDraw=null;return true;
+ s.active=(s.active+1)%s.players.length;s.turn++;s.phase='roll';s.dice=null;s.remaining=0;s.path=[];s.selected=0;s.lastDraw=null;s.legacyMove=false;const market=advanceMarket(s);if(market)note(s,'Market round '+market.round+': '+market.event.name+' ('+(market.event.target||'All businesses')+').');return true;
 }

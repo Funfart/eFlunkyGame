@@ -4,6 +4,7 @@
  * Company founding cards / viability and victory conditions are immutable inputs.
  */
 import {CARDS} from './data.mjs';
+import {marketImpact} from './market.mjs';
 import {companyViability, staffAssessment} from './viability.mjs';
 export const ECONOMY_VERSION=1;
 export const STARTUP_CAPITAL=500;
@@ -58,7 +59,7 @@ export const companyCapacity=e=>e.stage*3;
 export const companyEmployees=e=>e.employees.filter(r=>r.status!=='released');
 export const companyActiveEmployees=e=>e.employees.filter(r=>r.status==='active');
 export function companyOperatingProfit(e){return e.totals.revenue-e.totals.overhead-e.totals.payroll}
-export function cycleProjection(company){
+export function cycleProjection(company,state=null){
  const e=getEconomy(company);if(!e)return null;
  // Use the original non-staff factor scores, then apply the live operating roster.
  // Avoid double-counting the historical founder's staff synergy.
@@ -67,12 +68,14 @@ export function cycleProjection(company){
  const workforce=companyActiveEmployees(e).map(r=>employeeProjection(company,r.cardId)).filter(Boolean);
  const employeeRevenue=workforce.reduce((a,r)=>a+r.revenue,0);
  const baseRevenue=Math.floor((35+coreScore*1.4)*(100+(e.stage-1)*40)/100);
- const revenue=baseRevenue+e.upgrades.marketing*22+e.upgrades.product*28+employeeRevenue;
- const overhead=Math.max(45,85+(e.stage-1)*30+e.upgrades.marketing*6+e.upgrades.product*8-e.upgrades.efficiency*12);
+ const unadjustedRevenue=baseRevenue+e.upgrades.marketing*22+e.upgrades.product*28+employeeRevenue;
+ const unadjustedOverhead=Math.max(45,85+(e.stage-1)*30+e.upgrades.marketing*6+e.upgrades.product*8-e.upgrades.efficiency*12);
+ const market=marketImpact(state,company);
+ const revenue=Math.round(unadjustedRevenue*market.revenueFactor/100),overhead=Math.max(45,Math.round(unadjustedOverhead*market.costFactor/100));
  const payroll=workforce.reduce((a,r)=>a+r.wage,0);
  const expenses=overhead+payroll,profit=revenue-expenses;
  const due=e.payables+expenses,paid=Math.min(e.cash+revenue,due);
- return {coreScore,baseRevenue,employeeRevenue,revenue,overhead,payroll,expenses,profit,paid,
+ return {coreScore,baseRevenue,employeeRevenue,unadjustedRevenue,unadjustedOverhead,market,revenue,overhead,payroll,expenses,profit,paid,
   openingCash:e.cash,openingPayables:e.payables,closingCash:e.cash+revenue-paid,closingPayables:due-paid};
 }
 function ownedEconomy(state,companyId){
@@ -97,7 +100,7 @@ export function settleCompanyCycle(state,companyId){
  if(!o)return econResult(false,'Company is not owned by the active player.');
  const {c,e}=o;if(!e)return econResult(false,'Operations record is unavailable.');
  if(e.lastCycleTurn!==null&&e.lastCycleTurn>=state.turn)return econResult(false,'This turn has already been settled.');
- const r=cycleProjection(c);
+ const r=cycleProjection(c,state);
  // All values are determined before the mutation. Mark the turn in the same
  // serialized state as the cash/payables changes and append its sole receipt.
  e.cash=r.closingCash;e.payables=r.closingPayables;e.lastCycleTurn=state.turn;e.cycles++;
