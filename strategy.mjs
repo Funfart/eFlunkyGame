@@ -1,3 +1,4 @@
+import {innovationRoyaltyNet} from './innovation.mjs';
 /** Fictional, local negotiation and financing. All mutations go through checked actions. */
 import {governanceEnabled,corporateRecord,acquisitionGovernanceGuard,transferControlShares,validateCorporateOffer,applyCorporateDeal,distributeCorporateDividend} from './governance.mjs';
 import {CARDS,REQUIRED} from './data.mjs';
@@ -180,7 +181,7 @@ export function dividendLimit(s,id){
  const x=dealCompany(s,id),f=financeFor(s,id);
  if(!getStrategy(s)?.enabled||!x?.e||!f||(governanceEnabled(s)&&!corporateRecord(s,id))||x.e.payables||f.loan?.remaining||f.investor?.owed)return 0;
  const reserve=Math.max(150,cycleProjection(x.c,s).expenses*2);
- const earned=companyOperatingProfit(x.e)-x.e.totals.hiring-x.e.totals.reinvestment-f.externalPaid-f.dividends-(governanceEnabled(s)?corporateRecord(s,id)?.setupSpent||0:0);
+ const earned=companyOperatingProfit(x.e)+innovationRoyaltyNet(s,id)-x.e.totals.hiring-x.e.totals.reinvestment-f.externalPaid-f.dividends-(governanceEnabled(s)?corporateRecord(s,id)?.setupSpent||0:0);
  return Math.max(0,Math.min(x.e.cash-reserve,earned));
 }
 export function transferCapital(s,id,kind,amount){

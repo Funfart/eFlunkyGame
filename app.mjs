@@ -1,10 +1,12 @@
+import {initializeSupply,supplyEnabled,supplyRecord,activateSupply,configureSupply,facilityQuote,upgradeFacility,SUPPLIERS,SUPPLY_CHANNELS,SUPPLY_FREIGHT,SUPPLY_FACILITIES} from './supply.mjs';
+import {initializeInnovation,innovationEnabled,getInnovation,innovationRecord,innovationQuote,executeInnovation,innovationImpact,patentRegistry,proposeLicense,respondLicense} from './innovation.mjs';
 import {initializeExchange,exchangeEnabled,getExchange,stockListing,stockQuote,placeStockOrder,cancelStockOrder,stockSellable,investorPortfolio,stockTenderQuote,launchStockTender,respondStockTender,stockBuybackQuote} from './exchange.mjs';
 import {advanceGovernance,initializeGovernance,getGovernance,governanceEnabled,corporateRecord,corporateChildren,corporateSharePrice,controlValuation,corporateImpact,corporateQuote,boardActive,governanceMotion,proposeMotion,castCorporateVote,executeCorporate,appointLeader,changeLeader,govFind,GOV_ROLES} from './governance.mjs';
 import {CATEGORIES as CAT, REQUIRED, PLAYERS, NODES, DECKS, CARDS} from './data.mjs';
 import {newGame,current,roll,choosePawn,validPaths,validSteps,moveTo,chooseHub,selectCard,ready,createCompany,nextTurn,note} from './engine.mjs';
 import {evaluateViability, companyViability, bestOwnedPortfolio, getDraftStaff, staffAssessment, goalCount, VIABLE_THRESHOLD} from './viability.mjs';
 import {initializeGameEconomies,getEconomy,COMPANY_STAGES,INVESTMENTS,HIRE_COST,canManageCompany,playerEconomySummary,cycleProjection,companyOperatingProfit,companyCapacity,companyEmployees,companyActiveEmployees,employeeProjection,investmentQuote,expansionQuote,hiringQuote,hireEmployee,changeEmployeeStatus,investInCompany,expandCompany} from './economy.mjs';
-import {initializeMovement} from './movement.mjs';
+import {initializeMovement,CLOCKWISE_EDGES} from './movement.mjs';
 import {initializeMarket,getMarket,MARKET_CYCLES,MARKET_INDUSTRIES,MARKET_CUSTOMERS,marketImpact} from './market.mjs';
 import {initializeControllers,isComputer,aiStep} from './ai.mjs';
 import {initializeStrategy,getStrategy,walletBalance,companyFinance,companyValuation,activePartnerships,partnershipQuote,proposeOffer,respondOffer,counterTerms,counterOffer,dividendLimit,transferCapital,loanQuote,investorQuote,takeFinancing,repayFinancing,LOAN_AMOUNTS,INVESTOR_AMOUNTS} from './strategy.mjs';
@@ -13,11 +15,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const KEY='theeflunky-prototype-v1';let s;
 try{const saved=JSON.parse(localStorage.getItem(KEY));if(saved?.version===1&&saved.players?.length&&saved.players.every(p=>p.pawns.every(id=>NODES[id])&&p.cards.every(id=>CARDS[id]))&&saved.decks&&saved.players[saved.active])s=saved}catch{}
 if(!s){s=newGame();note(s,'The playtest has begun. Roll the dice to build your first company.')}
-initializeGameEconomies(s);initializeMovement(s);initializeMarket(s);initializeControllers(s);initializeStrategy(s);initializeGovernance(s);initializeExchange(s);advanceGovernance(s);
+initializeGameEconomies(s);initializeMovement(s);initializeMarket(s);initializeControllers(s);initializeStrategy(s);initializeGovernance(s);initializeExchange(s);initializeInnovation(s);initializeSupply(s);advanceGovernance(s);
 let mode='destination',toastTimer,opsTab='overview',opsCompanyId=null,aiTimer=null,marketTab='industry',strategyTab='offers',dealCompanyId=null;
-const dialog=$('#modal'),modal=$('#modalContent');
+const dialog=$('#modal'),modal=$('#modalContent'),portfolioDialog=$('#portfolioDialog');
+let boardTheme='modern',previousVisual=null,rewardTimer=null;
 function save(){try{localStorage.setItem(KEY,JSON.stringify(s));$('#saveStatus').textContent='Saved on this device'}catch{$('#saveStatus').textContent='Device save unavailable'}}
-function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('toast-visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('toast-visible'),2500)}
+function toast(msg){const notice=dialog.open&&$('#modalNotice');if(notice){notice.textContent=msg;if(!reducedMotion())notice.animate?.([{opacity:0,transform:'translateY(-5px)'},{opacity:1,transform:'translateY(0)'}],{duration:230,easing:'ease-out'})}const el=$('#toast');el.textContent=msg;el.classList.add('toast-visible');if(!reducedMotion())el.animate?.([{transform:'translate(-50%,8px)',opacity:.4},{transform:'translate(-50%,0)',opacity:1}],{duration:180,easing:'ease-out'});clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('toast-visible'),2500)}
 function cardProgress(p){return REQUIRED.filter(k=>p.cards.some(id=>CARDS[id].cat===k)).length}
 const mark=k=>'<span class="deck-mark" style="--dc:'+CAT[k].color+'">'+CAT[k].symbol+'</span>';
 function renderPlayers(){
@@ -42,17 +45,32 @@ function showRoute(path){
   const line=document.createElement('div');line.className='route-line';line.style.cssText='left:'+x+'px;top:'+y+'px;width:'+Math.hypot(dx,dy)+'px;transform:rotate('+Math.atan2(dy,dx)+'rad)';layer.append(line);
  }
 }
+function renderTracks(){
+ const layer=$('#tracks'),r=$('#board').getBoundingClientRect();layer.replaceChildren();
+ if(!r.width||!r.height)return;
+ const seen=new Set();
+ for(const n of Object.values(NODES))for(const id of n.edges){
+  const key=[n.id,id].sort().join(':');if(seen.has(key))continue;seen.add(key);
+  const b=NODES[id],dx=(b.x-n.x)/1780*r.width,dy=(b.y-n.y)/2048*r.height;
+  const forward=CLOCKWISE_EDGES[n.id].includes(id),back=CLOCKWISE_EDGES[id].includes(n.id),line=document.createElement('div');
+  line.className='track-line';line.dataset.arrow=forward&&back?'↔':forward?'›':'‹';
+  line.style.cssText='left:'+n.x/1780*r.width+'px;top:'+n.y/2048*r.height+'px;width:'+Math.hypot(dx,dy)+'px;transform:rotate('+Math.atan2(dy,dx)+'rad)';
+  layer.append(line);
+ }
+}
 function renderBoard(){
  const p=current(s);const paths=validPaths(s),steps=mode==='step'?validSteps(s):[];
  const valid=new Set(mode==='step'?steps:paths.keys()),currentNode=p.pawns[s.selected];
  $('#nodes').innerHTML=Object.values(NODES).map(n=>{
-  const cat=CAT[n.type],canMove=valid.has(n.id)&&!isComputer(p),label=n.type==='hub'?'ANY':cat.label;
-  return '<button class="board-node '+n.type+(canMove?' reachable':'')+(n.id===currentNode?' current':'')+'" data-node="'+n.id+'" style="'+coord(n)+'--dc:'+cat.color+';--pc:'+PLAYERS[p.idx].color+'" '+(canMove?'':'disabled')+' aria-label="'+esc(cat.name+(canMove?', valid landing space':''))+'" title="'+esc(cat.name+(canMove?' — move here':''))+'">'+(label?'<span>'+label+'</span>':'')+'</button>';
+  const cat=CAT[n.type],canMove=valid.has(n.id)&&!isComputer(p),special=['start','home','return'].includes(n.type),label=n.type==='hub'?(boardTheme==='modern'?'WILD':'ANY'):n.type==='start'?'START':n.type==='home'?'HOME':n.type==='return'?'RESET':cat.label;
+  const base=n.type==='start'||n.type==='home'?PLAYERS[Math.round(Number(n.id.slice(1))/8)%4].color:cat.color;
+  const icon=n.type==='start'?'⚑':n.type==='home'?'•':n.type==='return'?'↩':cat.symbol||'•';
+  return '<button class="board-node '+n.type+(canMove?' reachable':'')+(n.id===currentNode?' current':'')+'" data-node="'+n.id+'" style="'+coord(n)+'--dc:'+base+';--pc:'+PLAYERS[p.idx].color+'" '+(canMove?'':'disabled')+' aria-label="'+esc(cat.name+(canMove?', valid landing space':''))+'" title="'+esc(cat.name+(canMove?' — move here':''))+'">'+'<span class="node-icon">'+icon+'</span>'+(label?'<span class="'+(special?'start-label':'')+'">'+label+'</span>':'')+'</button>';
  }).join('');
  const occupants={};s.players.forEach((player,i)=>player.pawns.forEach((id,j)=>(occupants[id]??=[]).push({i,j,player})));
  $('#pawns').innerHTML=Object.entries(occupants).map(([id,list])=>'<div class="pawn-group '+(list.length===1?'single':'')+'" style="'+coord(NODES[id])+'">'+list.map(({i,j,player})=>{
   const active=i===s.active,can=active&&!isComputer(player)&&['roll','move'].includes(s.phase)&&s.path.length<=1;
-  return '<button '+(can?'':'disabled')+' class="pawn '+(active&&j===s.selected?'selected':'')+'" style="--pc:'+PLAYERS[player.idx].color+'" data-pawn="'+j+'" title="'+esc(player.name+' — Flunky '+(j+1))+'" aria-label="'+esc(player.name+' Flunky '+(j+1))+'">'+(j+1)+'</button>';
+  return '<button '+(can?'':'disabled')+' class="pawn '+(active&&j===s.selected?'selected':'')+'" style="--pc:'+PLAYERS[player.idx].color+'" data-token="'+player.idx+'-'+j+'" data-pawn="'+j+'" title="'+esc(player.name+' — Flunky '+(j+1))+'" aria-label="'+esc(player.name+' Flunky '+(j+1))+'">'+(j+1)+'</button>';
  }).join('')+'</div>').join('');
  $('#nodes').querySelectorAll('.reachable').forEach(el=>{
   const id=el.dataset.node;
@@ -60,7 +78,7 @@ function renderBoard(){
   el.onmouseenter=preview;el.onfocus=preview;
   el.onmouseleave=()=>showRoute(s.path);el.onblur=()=>showRoute(s.path);
  });
- showRoute(s.path);
+ renderTracks();showRoute(s.path);
  let hint=s.phase==='move'?(mode==='step'?'Follow clockwise arrows; choose a branch at junctions.':'Choose a clockwise reachable destination.'):s.phase==='hub'?'Opportunity! Choose a deck.':s.phase==='end'?'Landing resolved. Review your portfolio.':'Select a Flunky and roll the dice.';
  $('#boardHint').textContent=hint;
 }
@@ -84,6 +102,7 @@ function renderTurn(){
 const logHTML=l=>'<div class="log-entry"><small>T'+l.turn+'</small><span>'+esc(l.text)+'</span></div>';
 function renderPortfolio(){
  const p=current(s),color=PLAYERS[p.idx].color,progress=cardProgress(p),assessment=evaluateViability(p.selection,getDraftStaff(p));
+ $('#hudCount').textContent=progress+'/5';$('#quickCount').textContent=progress+'/5';
  $('#portfolioLabel').style.setProperty('--pc',color);
  $('#portfolioLabel').textContent=p.name+'’s portfolio';
  $('#portfolioProgress').innerHTML='<div style="--pc:'+color+'"><div class="progress-label"><strong>'+progress+' / 5</strong> categories collected</div><div class="progress-track">'+REQUIRED.map(k=>'<i class="'+(p.cards.some(id=>CARDS[id].cat===k)?'filled':'')+'"></i>').join('')+'</div></div>';
@@ -95,18 +114,46 @@ function renderPortfolio(){
 function cancelAI(){if(aiTimer!==null){clearTimeout(aiTimer);aiTimer=null}}
 function scheduleAI(){
  cancelAI();
- if(!isComputer(current(s))||s.aiPaused||dialog.open||document.hidden)return;
- aiTimer=setTimeout(()=>{aiTimer=null;if(!dialog.open&&!document.hidden&&!s.aiPaused&&isComputer(current(s)))performAI()},650);
+ if(!isComputer(current(s))||s.aiPaused||dialog.open||portfolioDialog.open||document.hidden)return;
+ aiTimer=setTimeout(()=>{aiTimer=null;if(!dialog.open&&!portfolioDialog.open&&!document.hidden&&!s.aiPaused&&isComputer(current(s)))performAI()},650);
 }
 function performAI(){
- if(!isComputer(current(s))||dialog.open)return;
+ if(!isComputer(current(s))||dialog.open||portfolioDialog.open)return;
  const oldWinner=s.winner,r=aiStep(s);
  if(!r.ok){s.aiPaused=true;toast(r.reason||'Computer play paused.')}
  else if(oldWinner===null&&s.winner!==null){s.aiPaused=true;toast('Game goal reached! Resume AI to continue.')}
  render();
 }
-function render(){renderPlayers();renderBoard();renderTurn();renderPortfolio();save();scheduleAI()}
-function openModal(title,content){cancelAI();modal.innerHTML='<div class="dialog-head"><h2>'+esc(title)+'</h2><button class="close" data-close aria-label="Close">×</button></div><div class="dialog-body">'+content+'</div>';if(!dialog.open)dialog.showModal();dialog.scrollTop=0}
+function visualSnapshot(){return {game:s,turn:s.turn,activeIdx:current(s).idx,selected:s.selected,pawns:s.players.map(p=>({idx:p.idx,nodes:[...p.pawns]})),dice:s.dice?.join(',')||'',draw:s.lastDraw,companies:s.players.reduce((n,p)=>n+p.companies.length,0),winner:s.winner,path:[...s.path]}}
+function reducedMotion(){return window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches===true}
+function rewardEffect(title,subtitle,card=null){
+ const el=$('#rewardFX');el.classList.remove('active');clearTimeout(rewardTimer);
+ el.innerHTML='<div class="reward-card" style="--reward:'+(card?CAT[card.cat].color:'#efa43a')+'"><div class="reward-icon">'+(card?CAT[card.cat].symbol:'★')+'</div><small>'+esc(subtitle)+'</small><strong>'+esc(title)+'</strong>'+(card?'<div class="reward-art">'+art(card)+'</div>':'')+'</div>';
+ void el.offsetWidth;el.classList.add('active');rewardTimer=setTimeout(()=>el.classList.remove('active'),2150);
+}
+function renderMotion(old,now){
+ if(!old||old.game!==now.game)return;
+ if(!reducedMotion()){
+  if(now.dice&&now.dice!==old.dice)for(const dieElement of document.querySelectorAll('.dice'))dieElement.animate?.([{transform:'rotate(-16deg) scale(.8)'},{transform:'rotate(13deg) scale(1.07)'},{transform:'rotate(0) scale(1)'}],{duration:370,easing:'ease-out'});
+  const board=$('#board').getBoundingClientRect();
+  for(const p of now.pawns){
+   const oldP=old.pawns.find(x=>x.idx===p.idx);if(!oldP)continue;
+   for(let j=0;j<p.nodes.length;j++){
+    const from=oldP.nodes[j],to=p.nodes[j],returned=p.idx===now.activeIdx&&j===now.selected&&now.path.at(-1)==='center'&&old.path.join(',')!==now.path.join(',');if(from===to&&!returned)continue;
+    let path=now.path.slice(Math.max(0,now.path.lastIndexOf(from)));if(path[0]!==from)path=[from,to];if(path.at(-1)!==to)path.push(to);
+    const last=NODES[to],frames=path.map(id=>({transform:'translate('+((NODES[id].x-last.x)/1780*board.width)+'px,'+((NODES[id].y-last.y)/2048*board.height)+'px)'}));
+    document.querySelector('[data-token="'+p.idx+'-'+j+'"]')?.animate?.(frames,{duration:Math.min(590,Math.max(170,(path.length-1)*70)),easing:'linear'});
+   }
+  }
+ }
+ if(now.winner!==null&&old.winner===null)rewardEffect('Company goal reached!','MILESTONE');
+ else if(now.companies>old.companies)rewardEffect('Company established!','MILESTONE');
+ else if(now.draw&&(now.draw!==old.draw||now.turn!==old.turn))rewardEffect(CARDS[now.draw].title,'CARD COLLECTED',CARDS[now.draw]);
+}
+function render(){const now=visualSnapshot();renderPlayers();renderBoard();renderTurn();renderPortfolio();renderMotion(previousVisual,now);previousVisual=now;save();scheduleAI()}
+function showPortfolio(){cancelAI();if(dialog.open)dialog.close();if(!portfolioDialog.open)portfolioDialog.showModal()}
+function closePortfolio(){if(portfolioDialog.open)portfolioDialog.close();scheduleAI()}
+function openModal(title,content){cancelAI();if(portfolioDialog.open)portfolioDialog.close();modal.innerHTML='<div class="dialog-head"><h2>'+esc(title)+'</h2><button class="close" data-close aria-label="Close">×</button></div><div id="modalNotice" class="modal-notice" role="status" aria-live="polite"></div><div class="dialog-body">'+content+'</div>';if(!dialog.open)dialog.showModal();dialog.scrollTop=0}
 function closeModal(){dialog.close();scheduleAI()}
 function art(c){
  const a=c.art;
@@ -187,7 +234,7 @@ function operationsDashboard(companyId=opsCompanyId,tab=opsTab){
  const action=(name,label,enabled,extra='')=>'<button class="secondary ops-action" data-ops-action="'+name+'" data-company="'+esc(c.id)+'" '+extra+operationDisabled(enabled)+'>'+label+'</button>';
  let content='';
  if(opsTab==='overview'){
-  content='<h3>Next operating cycle</h3><div class="ops-grid">'+opsMoney('Revenue',a.revenue)+opsMoney('Operating expenses',a.overhead)+opsMoney('Payroll',a.payroll)+opsMoney('Operating profit',a.profit)+opsMoney('Projected closing cash',a.closingCash)+opsMoney('Projected unpaid expenses',a.closingPayables)+'</div><p class="muted-text">Revenue includes business fit, growth, upgrades and active employees. Outstanding expenses carry forward; cash cannot become negative.</p>'+marketImpactHTML(a.market,a)+strategyForecastHTML(a,c)+corporateForecastHTML(a,c)+'<h3>Company performance</h3><div class="ops-grid">'+opsMoney('Lifetime revenue',e.totals.revenue)+opsMoney('Lifetime operating profit',companyOperatingProfit(e))+opsMoney('Lifetime reinvestment',e.totals.reinvestment)+'</div><div class="ops-statline"><span><b>'+e.cycles+'</b> cycles completed</span><span><b>'+e.profitableCycles+'</b> profitable cycles</span><span><b>'+companyActiveEmployees(e).length+'</b> active employees</span></div>';
+  content='<h3>Next operating cycle</h3><div class="ops-grid">'+opsMoney('Revenue',a.revenue)+opsMoney('Operating expenses',a.overhead)+opsMoney('Payroll',a.payroll)+opsMoney('Operating profit',a.profit)+opsMoney('Projected closing cash',a.closingCash)+opsMoney('Projected unpaid expenses',a.closingPayables)+'</div><p class="muted-text">Revenue includes business fit, growth, upgrades and active employees. Outstanding expenses carry forward; cash cannot become negative.</p>'+marketImpactHTML(a.market,a)+strategyForecastHTML(a,c)+corporateForecastHTML(a,c)+innovationForecastHTML(a,c)+supplyForecastHTML(a,c)+'<h3>Company performance</h3><div class="ops-grid">'+opsMoney('Lifetime revenue',e.totals.revenue)+opsMoney('Lifetime operating profit',companyOperatingProfit(e))+opsMoney('Lifetime reinvestment',e.totals.reinvestment)+'</div><div class="ops-statline"><span><b>'+e.cycles+'</b> cycles completed</span><span><b>'+e.profitableCycles+'</b> profitable cycles</span><span><b>'+companyActiveEmployees(e).length+'</b> active employees</span></div>';
  }else if(opsTab==='staff'){
   const available=p.cards.filter(id=>CARDS[id]?.cat==='work'),eligible=available.filter(id=>hiringQuote(s,c.id,id).ok);
   content='<h3>Employees · '+companyEmployees(e).length+' / '+companyCapacity(e)+' slots</h3><p class="muted-text">Active employees add base revenue (adjusted by the market) and receive fixed wages each operating cycle. Paused contracts occupy a staff slot but incur no wages. Released contracts cannot be reused.</p><div class="ops-employee-list">'+(e.employees.length?e.employees.map(r=>{const q=employeeProjection(c,r.cardId);return '<div class="ops-employee"><div><strong>'+esc(q.title)+'</strong><small>'+esc(q.fit)+' · '+esc(r.status)+' · '+(r.status==='active'?formatFC(q.revenue)+' base revenue / '+formatFC(q.wage)+' wage':'No current wage or revenue')+'</small></div><div class="ops-row-actions">'+(r.status==='released'?'':action(r.status==='active'?'pause':'resume',r.status==='active'?'Pause':'Resume',management,'data-employee="'+esc(r.cardId)+'" ')+action('release-confirm','Release',management,'data-employee="'+esc(r.cardId)+'" '))+'</div></div>'}).join(''):'<p class="muted-text">No contracts assigned.</p>')+'</div><h3>Recruit from collected work contracts</h3><div class="ops-hire"><select id="opsHireCard" aria-label="Work contract to hire" '+(!eligible.length?'disabled':'')+'>'+(eligible.length?eligible.map(id=>{const q=employeeProjection(c,id);return '<option value="'+esc(id)+'">'+esc(q.title)+' · '+formatFC(q.wage)+'/cycle · '+(q.net>=0?'+':'')+formatFC(q.net)+' base net</option>'}).join(''):'<option>No eligible work contracts</option>')+'</select>'+action('hire','Hire · '+formatFC(HIRE_COST),management&&eligible.length>0)+'</div>'+(!available.length?'<p class="muted-text">Land on a work contract space or draw from the work deck at a hub.</p>':!eligible.length?'<p class="muted-text">'+esc(hiringQuote(s,c.id,available[0]).message)+'</p>':'<p class="muted-text">Hiring consumes one physical work card from your collection and charges a one-time fee.</p>');
@@ -474,6 +521,113 @@ function handleStockAction(d){
  if(result){if(result.ok)note(s,current(s).name+' · '+result.message);render();stockDashboard();toast(result.message)}
 }
 
+let innovationTab='lab',innovationId=null;
+function innovationCanAct(){return innovationEnabled(s)&&!isComputer(current(s))&&['roll','end'].includes(s.phase)}
+function innovationForecastHTML(a,c){
+ if(!a.innovation?.enabled)return '';
+ const v=a.innovation;
+ return '<div class="market-impact innovation-impact"><h3>Innovation &amp; competitive position</h3><div class="ops-grid">'+opsMoney('Base sales bonus',v.revenue)+opsMoney('Added overhead',v.overhead)+'<div class="ops-metric"><small>Market share modifier</small><strong>'+(v.shareBonus>=0?'+':'')+v.shareBonus+'%</strong></div></div><p>Product generation '+v.quality+'/3 · brand recognition '+v.brand*20+'/100 · '+v.patents+' active patents · '+v.licenses+' paid licenses. Royalties settle separately at the start of a round.</p><button class="secondary" data-innovation-open="'+esc(c.id)+'">Open innovation lab</button></div>';
+}
+function innovationDashboard(tab=innovationTab,id=innovationId){
+ innovationTab=['lab','patents','licensing','competition'].includes(tab)?tab:'lab';
+ const i=getInnovation(s),p=current(s),can=innovationCanAct();
+ if(!innovationEnabled(s)){openModal('Innovation & IP','<p>Enable Business innovation in New game to explore R&amp;D, patents, licenses and market share.</p><button class="secondary" data-close>Back to board</button>');return}
+ const all=s.players.flatMap(owner=>owner.companies.map(c=>({owner,c,e:getEconomy(c)}))).filter(x=>x.e&&innovationRecord(s,x.c.id));
+ const selected=all.find(x=>x.c.id===id)||all.find(x=>x.owner===p)||all[0];
+ innovationId=selected?.c.id||null;
+ const tabs='<div class="category-tabs strategy-tabs innovation-tabs">'+[['lab','R&D lab'],['patents','Patent registry'],['licensing','Licensing'],['competition','Competition']].map(([key,label])=>'<button data-innovation-tab="'+key+'" class="'+(innovationTab===key?'active':'')+'">'+label+'</button>').join('')+'</div>';
+ const btn=(action,label,allowed,attrs='')=>'<button class="secondary" data-innovation-action="'+action+'" '+attrs+operationDisabled(allowed)+'>'+esc(label)+'</button>';
+ const options=(rows,chosen)=>rows.map(x=>'<option value="'+esc(x.c.id)+'" '+(x.c.id===chosen?'selected':'')+'>'+esc(x.c.name)+' · '+esc(x.owner.name)+'</option>').join('');
+ const metric=(label,value)=>'<div class="ops-metric"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>';
+ const header='<div class="ops-hero innovation-hero"><div><small>RESEARCH · PRODUCT · BRAND</small><h3>Innovation &amp; IP</h3></div><div><small>Round '+gameRoundForUI()+'</small><strong>'+i.stats.patents+' patents</strong></div></div>';
+ const selector=all.length?'<label class="ops-selector"><span>Company</span><select data-innovation-select>'+options(all,innovationId)+'</select></label>':'';
+ let content='';
+ if(innovationTab==='lab'){
+  if(!selected)content='<div class="deal-card"><h3>Establish your first company</h3><p>Collect the five required cards to unlock R&amp;D, product development and brand campaigns.</p></div>';
+  else{
+   const {c,e,owner}=selected,r=innovationRecord(s,c.id),v=innovationImpact(s,c),own=owner===p;
+   const project=r.project,progress=project?Math.max(0,Math.min(100,(gameRoundForUI()-project.startRound)*50)):0;
+   const actionCard=(action,title,desc)=>{
+    const q=innovationQuote(s,c.id,action);
+    return '<div class="deal-card innovation-card"><div><h3>'+esc(title)+'</h3><p>'+esc(desc)+'</p><small>'+esc(q.message)+'</small></div>'+btn(action,q.cost===undefined?title:title+' · '+formatFC(q.cost),can&&own&&q.ok)+'</div>';
+   };
+   content=selector+'<div class="ops-grid">'+opsMoney('Company cash',e.cash)+metric('Research credits',r.research+'/4')+metric('Product generation',r.quality+'/3')+metric('Brand recognition',r.brand*20+'/100')+metric('Active patents',v.patents)+metric('Market share (opening)',(v.share/100).toFixed(2)+'%')+'</div><div class="deal-card"><div class="strategy-head"><h3>Research department</h3><span class="deal-chip">'+(project?'In development':'Available')+'</span></div>'+(project?'<p>Completes in round '+project.completeRound+' · +2 research credits</p><div class="innovation-progress" role="progressbar" aria-valuenow="'+progress+'" aria-valuemin="0" aria-valuemax="100"><span style="width:'+progress+'%"></span></div>':'<p>Launch a two-round research project to earn research credits.</p>')+'<small>'+r.completed+' completed projects · '+formatFC(r.spent)+' total innovation investment</small></div><div class="ops-grid">'+opsMoney('Royalties received',r.royaltiesIn)+opsMoney('Royalties paid',r.royaltiesOut)+opsMoney('Net royalties',r.royaltiesIn-r.royaltiesOut)+'</div>'+actionCard('research','Start R&D','Two rounds · +2 research credits, maximum 4.')+actionCard('upgrade','Upgrade product','Spend one research credit. Each generation adds FC 26 base sales and FC 4 overhead per cycle.')+actionCard('patent','Register patent','Spend one research credit to protect this product generation for 12 rounds. Each active patent adds FC 6 base sales.')+actionCard('brand','Build brand','Each campaign adds 20 recognition, FC 12 base sales and FC 2 overhead per cycle. Maximum five campaigns.')+innovationForecastHTML(cycleProjection(c,s),c);
+  }
+ }else if(innovationTab==='patents'){
+  const patents=patentRegistry(s);
+  content='<p class="muted-text">Patents are fictional, company-owned assets. A product generation may be patented once. Protection lasts 12 rounds, and each active patent permits two nonexclusive licenses. Expired patents remain in the registry.</p>'+ (patents.length?patents.slice().reverse().map(a=>'<div class="deal-card"><div class="strategy-head"><b>Patent #'+a.id+' · '+esc(a.name)+'</b><span class="deal-chip">'+(a.active?'Active':'Expired')+'</span></div><p>'+esc(strategyCompanyName(a.company))+' · '+esc(strategyName(a.owner))+'</p><small>Registered round '+a.filedRound+' · Expires round '+a.expiresRound+'</small><div class="deal-actions"><button class="secondary" data-innovation-tab="licensing">Licensing desk</button></div></div>').join(''):'<p>No patents registered yet. Research, develop a product generation and register it in the lab.</p>');
+ }else if(innovationTab==='licensing'){
+  const patents=patentRegistry(s).filter(a=>a.active&&a.expiresRound>=gameRoundForUI()+2),contracts=i.licenses.filter(l=>l.buyer===p.idx||l.seller===p.idx||all.some(x=>x.owner===p&&[l.licensor,l.licensee].includes(x.c.id)));
+  const contractRows=contracts.slice().reverse().map(l=>'<div class="deal-card"><div class="strategy-head"><b>License #'+l.id+' · Patent #'+l.patent+'</b><span class="deal-chip">'+esc(l.status)+'</span></div><p>'+esc(strategyCompanyName(l.licensor))+' → '+esc(strategyCompanyName(l.licensee))+' · '+formatFC(l.rate)+' / round</p><small>'+(l.startRound?'Rounds '+l.startRound+'–'+(l.endRound-1)+' · paid '+formatFC(l.paid):'Request from '+esc(strategyName(l.requester))+' · expires round '+l.expiresRound)+'</small><div class="deal-actions">'+(l.status==='pending'&&p.idx===l.recipient?btn('accept','Accept',can,'data-license="'+l.id+'"')+btn('reject','Reject',can,'data-license="'+l.id+'"'):'')+(l.status==='pending'&&p.idx===l.requester?btn('cancel','Cancel',can,'data-license="'+l.id+'"'):'')+'</div></div>').join('');
+  content='<p class="muted-text">Select a patent and a licensee company. Either participating controller may propose a deal; the other must accept. Up to four rounds of paid access, shortened by patent expiry. A paid license adds FC 24 base sales and FC 2 overhead. Unaffordable royalties end the contract, with no debt or unpaid license access.</p>'+
+   (patents.length&&all.length>1?'<div class="deal-card"><h3>Propose a technology license</h3><label>Patent<select id="innovationPatent">'+patents.map(a=>'<option value="'+a.id+'">#'+a.id+' · '+esc(a.name)+' · '+esc(strategyCompanyName(a.company))+'</option>').join('')+'</select></label><label>Licensee (pays royalties)<select id="innovationLicensee">'+options(all,innovationId)+'</select></label><label>Royalty per round (FC 5–40)<input id="innovationRate" type="number" min="5" max="40" step="1" value="12"></label>'+btn('propose','Send license proposal',can)+'</div>':'<p>Licensing requires at least two companies and an active patent.</p>')+'<div class="ops-grid">'+opsMoney('Game-wide royalties paid',i.stats.royalties)+metric('Accepted licenses',i.stats.accepted)+metric('Royalty payments',i.stats.payments)+'</div><h3>Proposals &amp; contracts</h3>'+(contractRows||'<p>No license requests or contracts for this player yet.</p>');
+ }else{
+  const groups=[...new Set(Object.values(i.shares).map(r=>r.industry))].sort();
+  content='<p class="muted-text">Simulated share of each industry among founded companies only. Round-opening weights reflect product generations, brand, active patents and paid licenses. Equal weight is neutral; competitive sales adjustment is capped at ±12%. New companies appear at the next round boundary.</p>'+(groups.length?groups.map(industry=>{
+   const rows=Object.entries(i.shares).filter(([key,r])=>r.industry===industry).sort((a,b)=>b[1].basisPoints-a[1].basisPoints);
+   return '<div class="deal-card"><h3>'+esc(industry)+'</h3>'+rows.map(([key,r])=>'<div class="innovation-share"><div><b>'+esc(strategyCompanyName(key))+'</b><span>'+(r.basisPoints/100).toFixed(2)+'% · '+(r.bonus>=0?'+':'')+r.bonus+'% sales</span></div><div class="innovation-progress"><span style="width:'+r.basisPoints/100+'%"></span></div><small>Competitive weight '+r.weight+'</small></div>').join('')+'</div>';
+  }).join(''):'<p>No round-opening industry snapshot yet. Establish companies and complete a full round.</p>')+'<h3>Innovation activity</h3>'+(i.history.slice(-12).reverse().map(h=>'<div class="deal-card"><b>'+esc(strategyCompanyName(h.company))+' · Round '+h.round+'</b><p>'+esc(h.message)+'</p></div>').join('')||'<p>No innovation activity recorded.</p>');
+ }
+ openModal('Business innovation & intellectual property',header+(!can?'<div class="goal-warning">Read-only during movement or a computer-controlled turn.</div>':'')+tabs+'<div class="ops-content">'+content+'</div><div class="dialog-actions"><button class="secondary" data-close>Back to board</button></div>');
+}
+function handleInnovationAction(d){
+ if(!innovationCanAct())return;
+ let result;
+ if(['research','upgrade','patent','brand'].includes(d.innovationAction))result=executeInnovation(s,innovationId,d.innovationAction);
+ if(d.innovationAction==='propose')result=proposeLicense(s,Number($('#innovationPatent').value),$('#innovationLicensee').value,Number($('#innovationRate').value));
+ if(['accept','reject','cancel'].includes(d.innovationAction))result=respondLicense(s,Number(d.license),d.innovationAction);
+ if(result){if(result.ok){note(s,current(s).name+' · '+result.message);render()}innovationDashboard();toast(result.message)}
+}
+
+let supplyId=null,supplyTab='plan';
+function supplyCanAct(){return supplyEnabled(s)&&!isComputer(current(s))&&['roll','end'].includes(s.phase)}
+function supplyFlow(plan){
+ return '<div class="supply-flow"><div><small>Supplier inputs</small><strong>'+plan.purchased+'</strong><b>Procured</b></div><div><small>Production</small><strong>'+plan.produced+'</strong><b>Made / delivered-ready</b></div><div><small>Warehouse</small><strong>'+plan.inventory+'</strong><b>Finished remaining</b></div><div><small>Distribution</small><strong>'+plan.sold+' / '+plan.demand+'</strong><b>Demand served</b></div></div>';
+}
+function supplyForecastHTML(a,c){
+ if(a.supply?.invalid)return '<p class="goal-warning">Supply record unavailable; operating settlement is blocked.</p>';
+ if(!a.supply?.active)return supplyEnabled(s)?'<button class="secondary" data-supply-open="'+esc(c.id)+'">Set up supply chain</button>':'';
+ const q=a.supply;return '<div class="supply-summary"><h3>Supply chain forecast</h3>'+supplyFlow(q)+'<div class="ops-grid">'+opsMoney('Projected sales',q.revenue)+opsMoney('Supply operating costs',q.procurement+q.manufacturing+q.freightCost+q.storage)+'</div><button class="secondary" data-supply-open="'+esc(c.id)+'">Manage supply chain</button></div>';
+}
+function supplyDashboard(tab=supplyTab,id=supplyId){
+ supplyTab=['plan','facilities','history'].includes(tab)?tab:'plan';
+ if(!supplyEnabled(s)){openModal('Supply chain','<p>Supply chain is disabled. Enable it in New game to test v0.9 manufacturing and distribution.</p><button class="secondary" data-close>Back to board</button>');return}
+ const p=current(s),rows=s.players.flatMap(owner=>owner.companies.map(c=>({owner,c,e:getEconomy(c),r:supplyRecord(s,c.id)}))).filter(x=>x.e&&x.r);
+ const chosen=rows.find(x=>x.c.id===id)||rows.find(x=>x.owner===p)||rows[0];
+ supplyId=chosen?.c.id||null;
+ if(!chosen){openModal('Supply chain','<div class="deal-card"><h3>Establish a company first</h3><p>Collect one card from each portfolio category, create a company, then choose a supplier and distribution plan.</p><button class="secondary" data-portfolio-open>View portfolio</button></div>');return}
+ const {c,e,r,owner}=chosen,can=supplyCanAct()&&owner===p,a=cycleProjection(c,s),q=a.supply;
+ const selector='<label class="ops-selector"><span>Company</span><select data-supply-select>'+rows.map(x=>'<option value="'+esc(x.c.id)+'" '+(x.c.id===c.id?'selected':'')+'>'+esc(x.c.name)+' · '+esc(x.owner.name)+'</option>').join('')+'</select></label>';
+ const hero='<div class="ops-hero supply-hero"><div><small>'+esc(CARDS[c.cards.product].title)+'</small><h3>'+esc(c.name)+'</h3></div><div><small>Company cash</small><strong>'+formatFC(e.cash)+'</strong></div></div>';
+ const btn=(action,label,allowed,attrs='')=>'<button class="secondary" data-supply-action="'+action+'" '+attrs+operationDisabled(allowed)+'>'+esc(label)+'</button>';
+ const tabs='<div class="category-tabs strategy-tabs">'+[['plan','Supply plan'],['facilities','Facilities'],['history','Cycle history']].map(([key,label])=>'<button data-supply-tab="'+key+'" class="'+(supplyTab===key?'active':'')+'">'+label+'</button>').join('')+'</div>';
+ if(!r.active){openModal('Supply chain',selector+hero+'<div class="deal-card"><h3>Activate supply operations</h3><p>Optional per company. Activation is free and permanent for this game. Goods and service businesses use delivery units; sales will depend on production, available inventory, demand and distribution instead of automatic revenue. No stock is granted on activation.</p>'+btn('activate','Activate supply chain',can)+'</div><button class="secondary" data-close>Back to board</button>');return}
+ const metric=(label,value)=>'<div class="ops-metric"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>';
+ const select=(name,id,opts,selected)=>'<label>'+name+'<select id="'+id+'">'+Object.entries(opts).map(([key,x])=>'<option value="'+key+'" '+(key===selected?'selected':'')+'>'+esc(typeof x==='string'?x:x.name)+'</option>').join('')+'</select></label>';
+ const stats='<div class="ops-grid">'+metric('Raw inputs',r.inputs+' / '+q.capacity.warehouse)+metric('Finished units',r.inventory+' / '+q.capacity.warehouse)+metric('Production capacity',q.capacity.production)+metric('Delivery capacity',q.capacity.shipping)+opsMoney('Projected sales',a.revenue)+opsMoney('Projected operating profit',a.profit)+'</div>';
+ let content='';
+ if(supplyTab==='plan'){
+  content=stats+'<div class="deal-card"><h3>Operating plan</h3><div class="supply-form">'+select('Supplier','supplySupplier',SUPPLIERS,r.supplier)+select('Sales channel','supplyChannel',SUPPLY_CHANNELS,r.channel)+select('Transport','supplyFreight',SUPPLY_FREIGHT,r.freight)+select('Inventory policy','supplyPolicy',{lean:'Lean · meet demand',buffer:'Buffer · +3 finished units',stockpile:'Stockpile · extra finished & inputs'},r.policy)+'</div><p class="muted-text">Local suppliers cost more but resist disruptions. Global suppliers offer cheaper inputs but lose more availability during disruptions. Wholesale sells at FC 29 with lower delivery costs; retail earns FC 40 per unit with lower demand and costlier delivery.</p>'+btn('configure','Apply supply plan',can)+'</div><div class="deal-card"><h3>Next operating cycle</h3>'+supplyFlow(q)+'<p>'+esc(SUPPLIERS[q.supplier].name)+' · '+q.availability+' inputs available at '+formatFC(q.inputCost)+' each'+(q.disrupted?' · Supply disruption active':'')+'.</p><div class="ops-grid">'+opsMoney('Procurement',q.procurement)+opsMoney('Manufacturing',q.manufacturing)+opsMoney('Logistics',q.freightCost)+opsMoney('Storage',q.storage)+metric('Wholesale sales',q.wholesale+' units')+metric('Retail sales',q.retail+' units')+metric('Unfulfilled demand',q.unfulfilled+' units')+metric('Raw inputs remaining',q.inputs)+'</div><p class="muted-text">Forecast only. All procurement, production and actual deliveries settle once when the owner ends the turn. Unshipped finished units and unused inputs are retained. No sales revenue is awarded for undelivered units.</p></div>';
+ }else if(supplyTab==='facilities'){
+  content=stats+'<h3>Capacity investments</h3>'+Object.entries(SUPPLY_FACILITIES).map(([key,f])=>{const z=facilityQuote(s,c.id,key);return '<div class="deal-card supply-facility"><div><b>'+esc(f.name)+' · '+r[key]+'/3</b><p>+'+f.bonus+' '+(key==='factory'?'production units':key==='warehouse'?'units per storage pool':'delivery units')+' per level.</p><small>'+esc(z.message)+'</small></div>'+btn('upgrade','Expand · '+formatFC(z.cost||0),can&&z.ok,'data-facility="'+key+'"')+'</div>'}).join('')+'<p class="muted-text">Growth stages and active logistics/product staff also contribute capacity. Facility upgrades are company reinvestment and retain FC 150 cash with no overdue obligations.</p>';
+ }else{
+  const t=r.totals;
+  content='<div class="ops-grid">'+metric('Inputs purchased',t.purchased)+metric('Units produced',t.produced)+metric('Wholesale units',t.wholesale)+metric('Retail units',t.retail)+opsMoney('Supply sales',t.sales)+opsMoney('Supply expenses',t.procurement+t.manufacturing+t.freight+t.storage)+opsMoney('Facility investment',t.invested)+metric('Unfulfilled demand',t.unfulfilled)+'</div><h3>Recent operating cycles</h3>'+(r.history.length?r.history.slice().reverse().slice(0,16).map(h=>'<div class="deal-card"><div class="strategy-head"><b>Turn '+h.turn+' · '+esc(SUPPLY_CHANNELS[h.channel].name)+'</b><b>'+formatFC(h.revenue)+'</b></div>'+supplyFlow(h)+'<p>Input '+formatFC(h.procurement)+' · conversion '+formatFC(h.manufacturing)+' · freight '+formatFC(h.freightCost)+' · storage '+formatFC(h.storage)+'</p></div>').join(''):'<p>No supply cycles completed yet.</p>');
+ }
+ openModal('Supply chain & distribution',selector+hero+(!can?'<div class="goal-warning">Read-only: only the active human controller manages this company before rolling or after landing.</div>':'')+tabs+'<div class="ops-content">'+content+'</div><div class="dialog-actions"><button class="secondary" data-close>Back to board</button></div>');
+}
+function handleSupplyAction(d){
+ if(!supplyCanAct())return;let result;
+ if(d.supplyAction==='activate')result=activateSupply(s,supplyId);
+ if(d.supplyAction==='configure')result=configureSupply(s,supplyId,{supplier:$('#supplySupplier').value,channel:$('#supplyChannel').value,freight:$('#supplyFreight').value,policy:$('#supplyPolicy').value});
+ if(d.supplyAction==='upgrade')result=upgradeFacility(s,supplyId,d.facility);
+ if(result){if(result.ok){note(s,current(s).name+' · '+result.message);render()}supplyDashboard();toast(result.message)}
+}
+function businessHub(){
+ const tiles=(items)=>'<div class="business-hub">'+items.map(([id,icon,title,desc])=>'<button class="business-tile" id="'+id+'"><span class="tool-icon">'+icon+'</span><span><b>'+title+'</b><small>'+desc+'</small></span></button>').join('')+'</div>';
+ openModal('Business tools','<h3>Build &amp; operate</h3>'+tiles([['operationsBtn','⚙','Operations','Employees, earnings and growth'],['supplyBtn','▦','Supply chain','Suppliers, production and delivery'],['innovationBtn','✦','Innovation','Research, patents and brand'],['companyRecordsBtn','▤','My companies','Owned cards and company records']])+'<h3>Compete &amp; invest</h3>'+tiles([['marketBtn','↗','Market','Demand, events and competition'],['strategyBtn','↔','Strategy','Trades, partnerships and financing'],['corporateBtn','♟','Corporate','Shares, leadership and expansion'],['exchangeBtn','▥','Exchange','Stocks, orders and investments']])+'<div class="dialog-actions"><button class="secondary" data-portfolio-open>Back to portfolio</button><button class="secondary" data-close>Back to board</button></div>');
+}
+
 function collection(){
  const p=current(s);
  openModal(p.name+'’s collection','<h3>Owned companies ('+p.companies.length+')</h3>'+(p.companies.length?p.companies.map(c=>companyRecord(c)).join(''):'<p>No companies yet. Assemble your five-part portfolio to establish one.</p>')+'<h3>Unassigned cards ('+p.cards.length+')</h3>'+(p.cards.length?'<div class="card-gallery">'+p.cards.map(id=>'<button class="gallery-card" data-card="'+id+'">'+art(CARDS[id])+'<b>'+esc(CARDS[id].title)+'</b><small>'+CAT[CARDS[id].cat].name+'</small></button>').join('')+'</div>':'<p>Roll and land on a card space to begin collecting.</p>'));
@@ -502,27 +656,35 @@ function launchDialog(){
  };
 }
 function rules(){
- openModal('How to play','<p><strong>Objective:</strong> Establish a starter company by collecting one card in each of the five portfolio categories. The game goal is '+s.target+' '+(s.goalMode==='viable'?'viable':'established')+' compan'+(s.target===1?'y':'ies')+'.</p><ol><li>Select one of your three Flunkies. Roll two six-sided dice and move exactly their combined total.</li><li>Move clockwise along each ring. At an intersection, choose a connected clockwise branch into or out of an inner level. You can choose a full legal destination or move step-by-step; no space may be visited twice. The center can be crossed to the next clockwise spoke; landing there still returns your Flunky to start.</li><li>Only your final landing awards a card. Labeled spaces draw from the matching deck. Grey opportunity hubs let you choose a deck. Start/home spaces grant no card; the central Return to Start space sends your selected Flunky home.</li><li>Collect product/service, business entity, business plan, leadership, and target customer cards. Optional work contracts can be assigned as staff.</li><li>Keep duplicates in your collection. Choose the cards in your portfolio, name your company, then establish it on your turn. Used cards move into the company record. End your turn to pass play to the next player.</li></ol><h3>Prototype rules</h3><p>The original board artwork and paths are retained. Labels on white circles are a provisional deck map, grey hubs are wild opportunities, and there are no collisions or bonus turns for doubles yet. All five-card combinations still qualify for company formation. The first to reach the selected goal is recorded; play can continue.</p><h3>Business viability</h3><p>The deterministic score is out of 100: industry alignment (30), customer fit (25), entity fit (15), leadership fit (20), and optional staffing synergy (10). A 70+ score is viable; 85+ is strong. In Classic mode all founded companies count toward the goal. In Viable companies mode only 70+ companies count. Inspect the score in the Viability Lab, compare owned cards, and assign optional staff at launch. A founded company keeps its score snapshot. This is a fictional playtest assessment, not real-world business advice.</p><h3>Business operations &amp; economy</h3><p>Each founded company begins with 500 fictional Flunky Credits (FC). At the end of each owner turn it earns revenue, pays overhead and active employee wages, and carries unpaid expenses forward. Manage companies before rolling or after landing. Hire collected work contracts, pause or release employees, reinvest in marketing, efficiency and product development, or expand through five growth stages. Spending is limited by company cash and blocked by unpaid expenses. Operations do not alter founding viability or the existing victory rules.</p><h3>Dynamic market &amp; computer opponents</h3><p>Market conditions update once per complete round. Industry trends and customer demand change sales; economic cycles and risk/opportunity events affect revenue and overhead. Rival companies in the same industry or customer segment apply competition pressure based on the round-opening company snapshot. Market effects never change the founding viability score or win rules. New game lets you choose static market, Human or Computer for each seat, and local AI autoplay can be paused or stepped one action at a time.</p><h3>Negotiation &amp; business strategy</h3><p>Open Strategy to exchange unassigned cards or deal-wallet cash, propose four-round partnerships, and agree to company purchases or sales. Each seat starts with FC 300 in a separate deal wallet. Companies may receive owner capital, distribute earned surplus, borrow fixed-cost loans, or accept a minority investor. Company transfers preserve founder victory credit, assets and financing obligations. Offers require bilateral approval and may expire; no assets move before acceptance. All amounts are fictional game credits.</p><h3>Corporate governance &amp; expansion</h3><p>Open Corporate to appoint collected leadership, negotiate minority share transfers, distribute earned dividends, link subsidiaries, open franchises and negotiate mergers. Active boards approve expansion motions; eligible companies may issue 20 shares through a simulated IPO. Controller keeps at least 51 shares; original founding credit remains. All securities and credits are fictional.</p><h3>Stock exchange &amp; investment portfolios</h3><p>Open Exchange after an IPO. Reference prices update each round from operating performance and valuation. Use limit orders, review earnings, negotiate premium takeover tenders and authorize share buybacks through the board. All shares and credits are fictional.</p><h3>Original portfolio dock</h3><img class="sheet-preview" src="assets/portfolio.webp" alt="Original physical five-card company portfolio dock"><div class="dialog-actions"><button class="primary" data-close>Return to game</button></div>');
+ openModal('How to play','<p><strong>Objective:</strong> Establish a starter company by collecting one card in each of the five portfolio categories. The game goal is '+s.target+' '+(s.goalMode==='viable'?'viable':'established')+' compan'+(s.target===1?'y':'ies')+'.</p><ol><li>Select one of your three Flunkies. Roll two six-sided dice and move exactly their combined total.</li><li>Move clockwise along each ring. At an intersection, choose a connected clockwise branch into or out of an inner level. You can choose a full legal destination or move step-by-step; no space may be visited twice. The center can be crossed to the next clockwise spoke; landing there still returns your Flunky to start.</li><li>Only your final landing awards a card. Labeled spaces draw from the matching deck. Grey opportunity hubs let you choose a deck. Start/home spaces grant no card; the central Return to Start space sends your selected Flunky home.</li><li>Collect product/service, business entity, business plan, leadership, and target customer cards. Optional work contracts can be assigned as staff.</li><li>Keep duplicates in your collection. Choose the cards in your portfolio, name your company, then establish it on your turn. Used cards move into the company record. End your turn to pass play to the next player.</li></ol><h3>Prototype rules</h3><p>The original board artwork and paths are retained. Labels on white circles are a provisional deck map, grey hubs are wild opportunities, and there are no collisions or bonus turns for doubles yet. All five-card combinations still qualify for company formation. The first to reach the selected goal is recorded; play can continue.</p><h3>Business viability</h3><p>The deterministic score is out of 100: industry alignment (30), customer fit (25), entity fit (15), leadership fit (20), and optional staffing synergy (10). A 70+ score is viable; 85+ is strong. In Classic mode all founded companies count toward the goal. In Viable companies mode only 70+ companies count. Inspect the score in the Viability Lab, compare owned cards, and assign optional staff at launch. A founded company keeps its score snapshot. This is a fictional playtest assessment, not real-world business advice.</p><h3>Business operations &amp; economy</h3><p>Each founded company begins with 500 fictional Flunky Credits (FC). At the end of each owner turn it earns revenue, pays overhead and active employee wages, and carries unpaid expenses forward. Manage companies before rolling or after landing. Hire collected work contracts, pause or release employees, reinvest in marketing, efficiency and product development, or expand through five growth stages. Spending is limited by company cash and blocked by unpaid expenses. Operations do not alter founding viability or the existing victory rules.</p><h3>Dynamic market &amp; computer opponents</h3><p>Market conditions update once per complete round. Industry trends and customer demand change sales; economic cycles and risk/opportunity events affect revenue and overhead. Rival companies in the same industry or customer segment apply competition pressure based on the round-opening company snapshot. Market effects never change the founding viability score or win rules. New game lets you choose static market, Human or Computer for each seat, and local AI autoplay can be paused or stepped one action at a time.</p><h3>Negotiation &amp; business strategy</h3><p>Open Strategy to exchange unassigned cards or deal-wallet cash, propose four-round partnerships, and agree to company purchases or sales. Each seat starts with FC 300 in a separate deal wallet. Companies may receive owner capital, distribute earned surplus, borrow fixed-cost loans, or accept a minority investor. Company transfers preserve founder victory credit, assets and financing obligations. Offers require bilateral approval and may expire; no assets move before acceptance. All amounts are fictional game credits.</p><h3>Corporate governance &amp; expansion</h3><p>Open Corporate to appoint collected leadership, negotiate minority share transfers, distribute earned dividends, link subsidiaries, open franchises and negotiate mergers. Active boards approve expansion motions; eligible companies may issue 20 shares through a simulated IPO. Controller keeps at least 51 shares; original founding credit remains. All securities and credits are fictional.</p><h3>Stock exchange &amp; investment portfolios</h3><p>Open Exchange after an IPO. Reference prices update each round from operating performance and valuation. Use limit orders, review earnings, negotiate premium takeover tenders and authorize share buybacks through the board. All shares and credits are fictional.</p><h3>Innovation &amp; intellectual property</h3><p>Open Innovation to invest company cash in two-round R&amp;D projects, product generations, brand campaigns and fictional patents. License agreements require both controllers to consent; royalties transfer between real in-game company treasuries at round opening. Industry share snapshots apply a bounded competitive adjustment to sales. These assets stay with the company and never change founding cards or victory rules.</p><h3>Supply chain &amp; distribution</h3><p>Open Business tools → Supply chain to activate company-level sourcing, production or service delivery, inventory and sales. Choose supplier, freight, inventory policy and wholesale/retail channels; all deliveries and costs settle on the existing operating cycle. Upgrades increase capacity. Use the Portfolio button to review cards without leaving the board. Classic art restores the original map.</p><h3>Original portfolio dock</h3><img class="sheet-preview" src="assets/portfolio.webp" alt="Original physical five-card company portfolio dock"><div class="dialog-actions"><button class="primary" data-close>Return to game</button></div>');
 }
 function setup(){
  const currentNames=s.players.map(p=>p.name);
- openModal('New game','<p>Choose your playtest settings. Starting a new game will replace the current save on this device.</p><form id="setupForm"><div class="new-grid"><label>Players<select id="numPlayers"><option value="1">1 — solo playtest</option><option value="2">2 — local multiplayer</option><option value="3">3 — local multiplayer</option><option value="4">4 — local multiplayer</option></select></label><label>Company goal<select id="target"><option value="1">1 company</option><option value="2">2 companies</option><option value="3">3 companies</option></select></label></div><label><strong>Goal rule</strong><select id="goalMode"><option value="classic">Classic — all founded companies count</option><option value="viable">Competitive — only viable companies (70+)</option></select></label><label><strong>Market rules</strong><select id="marketMode"><option value="dynamic">Dynamic market &amp; events</option><option value="static">Static economy (v0.3)</option></select></label><label><strong>Business strategy</strong><select id="strategyMode"><option value="on">Negotiation &amp; financing enabled</option><option value="off">Classic v0.4 (strategy off)</option></select></label><label><strong>Corporate governance</strong><select id="governanceMode"><option value="on">Shares, leadership &amp; corporate expansion</option><option value="off">v0.5 rules (governance off)</option></select></label><label><strong>Stock exchange</strong><select id="exchangeMode"><option value="on">Listed share trading and investment portfolios</option><option value="off">v0.6 rules (exchange off)</option></select></label><label><strong>Match controls</strong><select id="matchType"><option value="custom">Custom / choose each seat</option><option value="human">Human vs human</option><option value="mixed">Human vs computer</option><option value="computer">Computer vs computer / spectator</option></select></label><div id="nameFields" class="new-grid"></div><div class="dialog-actions"><button type="button" class="secondary" data-close>Keep current game</button><button class="primary" type="submit">Start new game</button></div></form>');
- $('#numPlayers').value=s.players.length;$('#target').value=s.target;$('#goalMode').value=s.goalMode||'classic';$('#marketMode').value=getMarket(s)?.enabled===false?'static':'dynamic';$('#matchType').value='custom';$('#strategyMode').value=getStrategy(s)?.enabled===false?'off':'on';$('#governanceMode').value=governanceEnabled(s)?'on':'off';$('#exchangeMode').value=exchangeEnabled(s)?'on':'off';
+ openModal('New game','<p>Choose your playtest settings. Starting a new game will replace the current save on this device.</p><form id="setupForm"><div class="new-grid"><label>Players<select id="numPlayers"><option value="1">1 — solo playtest</option><option value="2">2 — local multiplayer</option><option value="3">3 — local multiplayer</option><option value="4">4 — local multiplayer</option></select></label><label>Company goal<select id="target"><option value="1">1 company</option><option value="2">2 companies</option><option value="3">3 companies</option></select></label></div><label><strong>Goal rule</strong><select id="goalMode"><option value="classic">Classic — all founded companies count</option><option value="viable">Competitive — only viable companies (70+)</option></select></label><label><strong>Market rules</strong><select id="marketMode"><option value="dynamic">Dynamic market &amp; events</option><option value="static">Static economy (v0.3)</option></select></label><label><strong>Business strategy</strong><select id="strategyMode"><option value="on">Negotiation &amp; financing enabled</option><option value="off">Classic v0.4 (strategy off)</option></select></label><label><strong>Corporate governance</strong><select id="governanceMode"><option value="on">Shares, leadership &amp; corporate expansion</option><option value="off">v0.5 rules (governance off)</option></select></label><label><strong>Stock exchange</strong><select id="exchangeMode"><option value="on">Listed share trading and investment portfolios</option><option value="off">v0.6 rules (exchange off)</option></select></label><label><strong>Business innovation</strong><select id="innovationMode"><option value="on">R&amp;D, patents, licensing and market share</option><option value="off">v0.7 rules (innovation off)</option></select></label><label><strong>Supply chain</strong><select id="supplyMode"><option value="on">Suppliers, manufacturing and distribution</option><option value="off">v0.8 rules (supply chain off)</option></select></label><label><strong>Match controls</strong><select id="matchType"><option value="custom">Custom / choose each seat</option><option value="human">Human vs human</option><option value="mixed">Human vs computer</option><option value="computer">Computer vs computer / spectator</option></select></label><div id="nameFields" class="new-grid"></div><div class="dialog-actions"><button type="button" class="secondary" data-close>Keep current game</button><button class="primary" type="submit">Start new game</button></div></form>');
+ $('#numPlayers').value=s.players.length;$('#target').value=s.target;$('#goalMode').value=s.goalMode||'classic';$('#marketMode').value=getMarket(s)?.enabled===false?'static':'dynamic';$('#matchType').value='custom';$('#strategyMode').value=getStrategy(s)?.enabled===false?'off':'on';$('#governanceMode').value=governanceEnabled(s)?'on':'off';$('#exchangeMode').value=exchangeEnabled(s)?'on':'off';$('#innovationMode').value=innovationEnabled(s)?'on':'off';$('#supplyMode').value=supplyEnabled(s)?'on':'off';
  function names(){let n=Number($('#numPlayers').value),inds=n===2?[0,2]:Array.from({length:n},(_,i)=>i);
   const preset=$('#matchType').value;
   $('#nameFields').innerHTML=inds.map((idx,i)=>{const controller=preset==='computer'||preset==='mixed'&&i>0||preset==='custom'&&isComputer(s.players[i])?'computer':'human';return '<div class="seat-controls"><label>'+PLAYERS[idx].name+' player<input maxlength="24" class="new-name" value="'+esc(n===s.players.length?currentNames[i]:PLAYERS[idx].name)+'" placeholder="'+PLAYERS[idx].name+'"></label><label>Controller<select class="new-controller"><option value="human" '+(controller==='human'?'selected':'')+'>Human</option><option value="computer" '+(controller==='computer'?'selected':'')+'>Computer (AI)</option></select></label></div>'}).join('');
  }
  names();$('#numPlayers').onchange=names;$('#matchType').onchange=()=>{if($('#matchType').value==='mixed'&&Number($('#numPlayers').value)<2)$('#numPlayers').value='2';names()};
- $('#setupForm').onsubmit=e=>{e.preventDefault();s=newGame(Number($('#numPlayers').value),Number($('#target').value),[...document.querySelectorAll('.new-name')].map(x=>x.value),Math.random,$('#goalMode').value,{market:$('#marketMode').value!=='static',strategy:$('#strategyMode').value!=='off',governance:$('#governanceMode').value!=='off',exchange:$('#exchangeMode').value!=='off',controllers:[...document.querySelectorAll('.new-controller')].map(x=>x.value)});note(s,'A new playtest has begun.');mode='destination';closeModal();render();toast('New game started.');};
+ $('#setupForm').onsubmit=e=>{e.preventDefault();s=newGame(Number($('#numPlayers').value),Number($('#target').value),[...document.querySelectorAll('.new-name')].map(x=>x.value),Math.random,$('#goalMode').value,{market:$('#marketMode').value!=='static',strategy:$('#strategyMode').value!=='off',governance:$('#governanceMode').value!=='off',exchange:$('#exchangeMode').value!=='off',innovation:$('#innovationMode').value!=='off',supply:$('#supplyMode').value!=='off',controllers:[...document.querySelectorAll('.new-controller')].map(x=>x.value)});note(s,'A new playtest has begun.');mode='destination';closeModal();render();toast('New game started.');};
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return;
  const d=b.dataset;
- if(isComputer(current(s))&&(d.pawn!==undefined||d.node||d.hub||d.opsAction||d.strategyAction||d.offerAction||d.corpAction||d.stockAction||['roll','endTurn','skipHub','launch','labLaunch','optimizePortfolio'].includes(b.id))){toast('Computer control is active. Pause or step AI from the turn panel.');return}
+ if(isComputer(current(s))&&(d.pawn!==undefined||d.node||d.hub||d.opsAction||d.strategyAction||d.offerAction||d.corpAction||d.stockAction||d.innovationAction||d.supplyAction||['roll','endTurn','skipHub','launch','labLaunch','optimizePortfolio'].includes(b.id))){toast('Computer control is active. Pause or step AI from the turn panel.');return}
+ if('portfolioClose' in d){closePortfolio();return}
+ if('portfolioOpen' in d){showPortfolio();return}
  if('close' in d){closeModal();return}
  if('continue' in d){s.continued=true;save();closeModal();return}
  if('new' in d){setup();return}
+ if(d.supplyTab){supplyDashboard(d.supplyTab);return}
+ if(d.supplyOpen){supplyDashboard('plan',d.supplyOpen);return}
+ if(d.supplyAction){handleSupplyAction(d);return}
  if(d.operationsCompany){operationsDashboard(d.operationsCompany,'overview');return}
+ if(d.innovationTab){innovationDashboard(d.innovationTab);return}
+ if(d.innovationOpen){innovationDashboard("lab",d.innovationOpen);return}
+ if(d.innovationAction){handleInnovationAction(d);return}
  if(d.stockTab){stockDashboard(d.stockTab);return}
  if(d.stockOpen){stockDashboard('market',d.stockOpen);return}
  if(d.stockCorporate){corporateDashboard('overview');return}
@@ -550,6 +712,11 @@ document.addEventListener('click',e=>{
   case 'launch':case 'labLaunch':launchDialog();break;
   case 'aiToggle':s.aiPaused=!s.aiPaused;render();break;
   case 'aiSingle':if(s.aiPaused)performAI();break;
+  case 'portfolioBtn':case 'quickPortfolioBtn':showPortfolio();break;
+  case 'businessBtn':case 'portfolioBusinessBtn':businessHub();break;
+  case 'supplyBtn':supplyDashboard('plan');break;
+  case 'themeBtn':boardTheme=boardTheme==='modern'?'classic':'modern';$('#board').className='board '+(boardTheme==='modern'?'modern-board':'classic-board');$('#themeBtn').textContent=boardTheme==='modern'?'Classic art':'Modern art';renderBoard();break;
+  case 'innovationBtn':innovationDashboard('lab');break;
   case 'exchangeBtn':stockDashboard('market');break;
   case 'corporateBtn':corporateDashboard('overview');break;
   case 'strategyBtn':case 'dealSummary':strategyDashboard('offers');break;
@@ -564,12 +731,14 @@ document.addEventListener('click',e=>{
   case 'rulesBtn':rules();break;
   case 'libraryBtn':viewLibrary();break;
   case 'newBtn':setup();break;
-  case 'collectionBtn':collection();break;
+  case 'collectionBtn':case 'companyRecordsBtn':collection();break;
   case 'logBtn':openModal('Game activity','<div class="modal-log">'+s.log.map(logHTML).join('')+'</div>');break;
   case 'zoomBtn':openModal('Original game board','<div class="board-zoom"><img src="assets/board.webp" alt="The original physical board artwork"></div>');break;
  }
 });
 document.addEventListener('change',e=>{
+ if('supplySelect' in e.target.dataset){supplyDashboard(supplyTab,e.target.value);return}
+ if('innovationSelect' in e.target.dataset){innovationDashboard(innovationTab,e.target.value);return}
  if('stockSelect' in e.target.dataset){stockDashboard(exchangeTab,e.target.value);return}
  if('corpSelect' in e.target.dataset){corporateDashboard(corporateTab,e.target.value);return}
  if('financeSelect' in e.target.dataset){dealCompanyId=e.target.value;strategyDashboard('finance');return}
@@ -583,6 +752,9 @@ document.addEventListener('change',e=>{
 });
 dialog.addEventListener('click',e=>{if(e.target===dialog)closeModal()});
 dialog.addEventListener('close',scheduleAI);
+portfolioDialog.addEventListener('click',e=>{if(e.target===portfolioDialog)closePortfolio()});
+portfolioDialog.addEventListener('close',scheduleAI);
 document.addEventListener('visibilitychange',scheduleAI);
-window.addEventListener('resize',()=>showRoute(s.path));
+window.addEventListener('resize',()=>{renderTracks();showRoute(s.path)});
+if(window.ResizeObserver){const observer=new window.ResizeObserver(()=>{renderTracks();showRoute(s.path)});observer.observe($('#board'))}
 render();

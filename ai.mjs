@@ -1,3 +1,5 @@
+import {aiSupplyEnd} from './ai-supply.mjs';
+import {aiInnovationEnd,aiInnovationRespond} from './ai-innovation.mjs';
 import {aiExchangeDefend,aiExchangeEnd} from './ai-exchange.mjs';
 /** Heuristic local computer opponent. No API, hidden card order or special privileges. */
 import {CARDS,REQUIRED,NODES} from './data.mjs';
@@ -66,7 +68,7 @@ function aiManage(s,p){
 /** One phase/action, allowing spectators to pause, inspect and single-step. */
 export function aiStep(s,random=Math.random){
  const p=current(s);if(!isComputer(p))return {ok:false,reason:'Human turn'};
- if(s.phase==='roll'){aiExchangeDefend(s);aiCorporateVotes(s);for(const r of aiRespondDeals(s))if(r.ok)note(s,p.name+' · '+r.message);return {ok:roll(s,random),action:'roll'}}
+ if(s.phase==='roll'){aiInnovationRespond(s);aiExchangeDefend(s);aiCorporateVotes(s);for(const r of aiRespondDeals(s))if(r.ok)note(s,p.name+' · '+r.message);return {ok:roll(s,random),action:'roll'}}
  if(s.phase==='move'){
   const q=aiMoveChoice(s);if(!q)return {ok:false,reason:'No legal clockwise route'};
   if(s.path.length<=1&&!choosePawn(s,q.index))return {ok:false,reason:'Cannot select Flunky'};
@@ -91,7 +93,7 @@ export function aiStep(s,random=Math.random){
    }
   }
   aiManage(s,p);const corporateOffer=aiCorporateEnd(s);if(corporateOffer?.ok)note(s,p.name+' proposed '+corporateOffer.offer.type+' offer #'+corporateOffer.offer.id+'.');const offer=aiStrategyEnd(s);if(offer?.ok)note(s,p.name+' proposed '+offer.offer.type+' offer #'+offer.offer.id+'.');
-  const stock=aiExchangeEnd(s);if(stock?.ok)note(s,p.name+' · '+stock.message);
+  aiInnovationEnd(s);aiSupplyEnd(s);const stock=aiExchangeEnd(s);if(stock?.ok)note(s,p.name+' · '+stock.message);
   return {ok:nextTurn(s),action:'end'};
  }
  return {ok:false,reason:'Unknown game phase'};

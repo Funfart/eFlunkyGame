@@ -1,3 +1,5 @@
+import {supplyProjection,applySupplyCycle} from './supply.mjs';
+import {innovationImpact} from './innovation.mjs';
 import {recordStockEarnings} from './exchange.mjs';
 /**
  * Local, deterministic fictional business simulation.
@@ -46,6 +48,11 @@ export function recordStrategyCash(company,turn,type,label,delta,fields={}){
  if(delta<0)e.totals.strategyOut=(e.totals.strategyOut||0)-delta;
  return addLedger(e,type,turn,label,delta,fields);
 }
+export function recordInnovationSpend(company,turn,action,label,cost,type='innovation'){
+ const e=getEconomy(company);if(!e||!validMoney(cost)||e.cash<cost)throw Error('Invalid innovation spend');
+ e.cash-=cost;e.totals.reinvestment+=cost;
+ return addLedger(e,type,turn,label,-cost,{action,cost});
+}
 export function initializeCompanyEconomy(company,turn=company.turn||0){
  if(Object.prototype.hasOwnProperty.call(company,'economy'))return getEconomy(company);
  const e={version:ECONOMY_VERSION,cash:STARTUP_CAPITAL,payables:0,stage:1,upgrades:{marketing:0,efficiency:0,product:0},
@@ -79,17 +86,18 @@ export function cycleProjection(company,state=null){
  const workforce=companyActiveEmployees(e).map(r=>employeeProjection(company,r.cardId)).filter(Boolean);
  const employeeRevenue=workforce.reduce((a,r)=>a+r.revenue,0);
  const baseRevenue=Math.floor((35+coreScore*1.4)*(100+(e.stage-1)*40)/100);
- const corporate=corporateImpact(state,company.id);
- const unadjustedRevenue=corporate.leadershipRevenue+corporate.expansionRevenue+baseRevenue+e.upgrades.marketing*22+e.upgrades.product*28+employeeRevenue;
- const unadjustedOverhead=Math.max(45,85+corporate.leadershipOverhead+corporate.expansionOverhead+(e.stage-1)*30+e.upgrades.marketing*6+e.upgrades.product*8-e.upgrades.efficiency*12);
+ const corporate=corporateImpact(state,company.id),innovation=innovationImpact(state,company);
+ const unadjustedRevenue=innovation.revenue+corporate.leadershipRevenue+corporate.expansionRevenue+baseRevenue+e.upgrades.marketing*22+e.upgrades.product*28+employeeRevenue;
+ const unadjustedOverhead=Math.max(45,85+innovation.overhead+corporate.leadershipOverhead+corporate.expansionOverhead+(e.stage-1)*30+e.upgrades.marketing*6+e.upgrades.product*8-e.upgrades.efficiency*12);
  const market=marketImpact(state,company);
- const partnerBonus=partnershipBonus(state,company.id),marketRevenue=Math.round(unadjustedRevenue*market.revenueFactor/100),partnerRevenue=Math.round(marketRevenue*partnerBonus/100);
- const revenue=marketRevenue+partnerRevenue,overhead=Math.max(45,Math.round(unadjustedOverhead*market.costFactor/100));
+ const partnerBonus=partnershipBonus(state,company.id),marketRevenue=Math.round(unadjustedRevenue*market.revenueFactor*(100+innovation.shareBonus)/10000),partnerRevenue=Math.round(marketRevenue*partnerBonus/100);
+ const directRevenue=marketRevenue+partnerRevenue,baseOverhead=Math.max(45,Math.round(unadjustedOverhead*market.costFactor/100));
+ const supply=supplyProjection(state,company,directRevenue,baseOverhead,market),revenue=supply.revenue,overhead=supply.overhead;
  const payroll=workforce.reduce((a,r)=>a+r.wage,0)+corporate.leadershipPayroll;
  const expenses=overhead+payroll,profit=revenue-expenses;
  const due=e.payables+expenses,paid=Math.min(e.cash+revenue,due);
  const finance=financeProjection(state,company,profit,e.cash+revenue-paid,due-paid);
- return {coreScore,baseRevenue,employeeRevenue,unadjustedRevenue,unadjustedOverhead,corporate,market,partnerBonus,partnerRevenue,finance,revenue,overhead,payroll,expenses,profit,paid,
+ return {coreScore,baseRevenue,employeeRevenue,unadjustedRevenue,unadjustedOverhead,corporate,innovation,supply,directRevenue,baseOverhead,market,partnerBonus,partnerRevenue,finance,revenue,overhead,payroll,expenses,profit,paid,
   openingCash:e.cash,openingPayables:e.payables,closingCash:finance.closingCash,closingPayables:due-paid};
 }
 function ownedEconomy(state,companyId){
@@ -114,10 +122,10 @@ export function settleCompanyCycle(state,companyId){
  if(!o)return econResult(false,'Company is not owned by the active player.');
  const {c,e}=o;if(!e)return econResult(false,'Operations record is unavailable.');
  if(e.lastCycleTurn!==null&&(e.lastCycleTurn>=state.turn||(c.transferredRound===Math.floor((state.turn-1)/state.players.length)+1&&Math.floor((e.lastCycleTurn-1)/state.players.length)+1===c.transferredRound)))return econResult(false,'This turn has already been settled.');
- const r=cycleProjection(c,state);
+ const r=cycleProjection(c,state);if(r.supply.invalid)return econResult(false,'Supply record is unavailable; no cycle was settled.');
  // All values are determined before the mutation. Mark the turn in the same
  // serialized state as the cash/payables changes and append its sole receipt.
- e.cash=r.closingCash;e.payables=r.closingPayables;e.lastCycleTurn=state.turn;e.cycles++;
+ applySupplyCycle(state,c,r.supply);e.cash=r.closingCash;e.payables=r.closingPayables;e.lastCycleTurn=state.turn;e.cycles++;
  if(r.profit>0)e.profitableCycles++;
  e.totals.revenue+=r.revenue;e.totals.overhead+=r.overhead;e.totals.payroll+=r.payroll;e.totals.expensePayments+=r.paid;
  const financingPaid=r.finance.loanPaid+r.finance.investorPaid;if(financingPaid)e.totals.strategyOut=(e.totals.strategyOut||0)+financingPaid;applyCycleFinance(state,c,r.finance);
